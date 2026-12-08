@@ -1,0 +1,7 @@
+{
+  "server": {
+    "command": "npm start",
+    "port": 8200,
+    "path": "/apps/explainers/pilot/"
+  }
+}

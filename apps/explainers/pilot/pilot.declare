@@ -1,0 +1,74 @@
+/*
+# Flow pilot
+
+The smallest program that exercises the flow toolkit (`../toolkit/flow.declare`):
+two nodes and one labeled edge on a canvas. Nothing here is a real explainer
+yet; it is the test bed the step machine and the first sample will build on.
+
+What to try:
+
+- **Drag a node.** The edge, its arrowhead and its label follow, because each
+  is a constraint on the nodes' geometry.
+- **Drag the background** to pan; **wheel or pinch** to zoom about the pointer.
+  **Fit** frames both nodes again.
+- **Move the slider.** It writes `app.t`, and the edge's `pulse` reads it, so
+  the dot travels the curve by hand — the motion a step machine will drive.
+- **Press the label.** The edge's `pressLabel()` is written here, at the use
+  site, and the bar reports it.
+*/
+
+include [ "../toolkit/flow.declare" ]
+
+App [ appName = "Flow pilot", minWidth = 480,
+    theme = { app.systemDark ? SanFranciscoDark : SanFrancisco },
+    fill = { provided("theme").background },
+    textColor = { provided("theme").text },
+
+    // where the person is: the pulse's position, and the last label pressed
+
+    t: number = 0.65,
+    lastPressed: string = "",
+
+    onReady() { app.canvas.fitToContent(60) },
+
+    layout: SimpleLayout [ axis = y ],
+
+    bar: View [ width = 100%, height = 48, padding = [0, 16, 0, 16],
+        stroke = { [null, null, Stroke(1, provided("theme").line), null] },
+        layout: SimpleLayout [ axis = x, spacing = 12, align = center ],
+        Text [ fontWeight = semibold, text = "Flow pilot" ],
+        Text [ fontSize = 13, textColor = { provided("theme").textMuted },
+            text = { app.lastPressed == "" ? "press the edge's label" : "pressed: " + app.lastPressed } ],
+        Spacer [ ],
+        Text [ fontSize = 13, textColor = { provided("theme").textMuted }, text = { "pulse " + Math.round(app.t * 100) + "%" } ],
+        Slider [ width = 180, min = 0, max = 1, step = 0.01, accessibilityLabel = "Pulse position",
+            value = { app.t },
+            commit(v: number) { app.t = v }
+            ],
+        Button [ label = "Fit",
+            onClick() { app.canvas.fitToContent(60) }
+            ]
+        ],
+
+    canvas: FlowCanvas [ width = 100%, flexes = true,
+
+        alice: FlowNode [ x = 0, y = 0, width = 260, height = 120,
+            Text [ fontWeight = semibold, text = "Alice" ],
+            Text [ width = 100%, fontSize = 13, textColor = { provided("theme").textMuted },
+                text = "A person. Drag this card; the edge follows." ]
+            ],
+
+        agent: FlowNode [ x = 480, y = 240, width = 260, height = 120,
+            Text [ fontWeight = semibold, text = "Alice's agent" ],
+            Text [ width = 100%, fontSize = 13, textColor = { provided("theme").textMuted },
+                text = "Software acting on her behalf." ]
+            ],
+
+        delegates: FlowEdge [ from = { app.canvas.alice }, to = { app.canvas.agent },
+            fromPort = "bottom-right", toPort = "top-left",
+            label = "delegates agency", labelAt = 40,
+            pulse = { app.t },
+            pressLabel() { app.lastPressed = label }
+            ]
+        ]
+    ]
