@@ -1,74 +1,380 @@
 /*
-# Flow pilot
+# MyTerms, piloted
 
-The smallest program that exercises the flow toolkit (`../toolkit/flow.declare`):
-two nodes and one labeled edge on a canvas. Nothing here is a real explainer
-yet; it is the test bed the step machine and the first sample will build on.
+The myterms explainer — an IEEE 7012 negotiation between Alice and
+Kleindorfer's, through their agents — rebuilt on the flow toolkit
+(`../toolkit/flow.declare`, `../toolkit/steps.declare`). The steps, nodes,
+edges, dialogs and phase-gated contents follow the XMLUI original
+(github.com/judell/myterms) exactly; what differs is how it is built.
 
-What to try:
+- **The steps are data** (`app.flow.steps`), one record per phase, with the
+  effects each runs on the canvas. The branches, resets and bookkeeping the
+  original wrote as closures are the machine's hooks, written here on the
+  App's `flow`: `nextAfter` branches on the decision, `completed` records
+  the agreement, `restarted` clears it.
+- **The nodes read the machine directly.** Every "when phase is…" in a node
+  is a constraint on `app.flow.phase` or `app.flow.stepId`; nothing mirrors
+  state between the machine and the nodes.
+- **Transient edges are declared**, hidden, and shown by a step's effects.
+  The signed agreements are records in `app.signed`, and the "signed" edges
+  replicate over them.
 
-- **Drag a node.** The edge, its arrowhead and its label follow, because each
-  is a constraint on the nodes' geometry.
-- **Drag the background** to pan; **wheel or pinch** to zoom about the pointer.
-  **Fit** frames both nodes again.
-- **Move the slider.** It writes `app.t`, and the edge's `pulse` reads it, so
-  the dot travels the curve by hand — the motion a step machine will drive.
-- **Press the label.** The edge's `pressLabel()` is written here, at the use
-  site, and the bar reports it.
+What to try: press **Delegate**, **Lookup**, choose a term in Alice's card,
+**Proffer**, **Consult Policy**; SD-BASE is accepted and signed, SD-BY-DP is
+rejected. **Start Over** runs it again from the lookup. Press an edge's label
+or a node's ⓘ for its story; drag the cards; pan and zoom the canvas.
 */
 
-include [ "../toolkit/flow.declare" ]
+include [ "../toolkit/flow.declare", "../toolkit/steps.declare" ]
 
-App [ appName = "Flow pilot", minWidth = 480,
+// ── The shape of the data ───────────────────────────────────────────────────
+
+schema Policy [ terms: string, policy: "Accept" | "Reject" ]
+schema Entry [ term: string, counterparty: string, timestamp: string ]
+schema Signed [ id: number, term: string ]
+
+
+// ── Small parts ─────────────────────────────────────────────────────────────
+
+// A two- or three-column table of records: a header row, then one row per
+// record of the bound data. The use site points it at a dataset.
+
+class StoreRow [ width = 100%, height = 24,
+    layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+    Text [ flexes = 2, fontSize = 15, wrap = false, text = { :term ?? "" } ],
+    Text [ flexes = 1, fontSize = 15, wrap = false, text = { :counterparty ?? "" } ],
+    Text [ flexes = 1, fontSize = 15, wrap = false, text = { (:timestamp ?? "").slice(0, 10) } ]
+    ]
+
+
+class StoreTable [ width = 100%,
+    layout: SimpleLayout [ axis = y, spacing = 2 ],
+    head: View [ width = 100%, height = 24,
+        stroke = { [null, null, Stroke(1, provided("theme").line), null] },
+        layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+        Text [ flexes = 2, fontSize = 15, fontWeight = semibold, text = "Agreement" ],
+        Text [ flexes = 1, fontSize = 15, fontWeight = semibold, text = "With" ],
+        Text [ flexes = 1, fontSize = 15, fontWeight = semibold, text = "Date" ]
+        ],
+    StoreRow [ datapath = :rows[] ]
+    ]
+
+
+class PolicyRow [ width = 100%, height = 24,
+    layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+    Text [ flexes = 1, fontSize = 15, wrap = false, text = { :terms ?? "" } ],
+    Text [ flexes = 1, fontSize = 15, wrap = false, text = { (:policy ?? "") == "Accept" ? "✅ Accept" : "❌ Reject" } ]
+    ]
+
+
+class PolicyTable [ width = 100%,
+    layout: SimpleLayout [ axis = y, spacing = 2 ],
+    head: View [ width = 100%, height = 24,
+        stroke = { [null, null, Stroke(1, provided("theme").line), null] },
+        layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+        Text [ flexes = 1, fontSize = 15, fontWeight = semibold, text = "Terms" ],
+        Text [ flexes = 1, fontSize = 15, fontWeight = semibold, text = "Policy" ]
+        ],
+    PolicyRow [ datapath = :rows[] ]
+    ]
+
+
+// A magnet: the ⊂ and ⊃ at the two parties' edges, each opening its story.
+
+class Magnet extends Control [ width = 32, height = 32, cornerRadius = 16,
+    glyph: string = "⊂",
+    fill = { hovered || pressed ? provided("theme").controlHovered : null },
+    TextLabel [ x = center, y = center, fontSize = 26, textColor = { provided("theme").accent }, text = { classroot.glyph } ]
+    ]
+
+
+// A small caption, in the muted ink; a bold one is a section's title.
+
+class Small [ width = 100%,
+    bold: boolean = false,
+    textColor = { provided("theme").textMuted },
+    Text [ width = 100%, fontSize = 15, fontWeight = { classroot.bold ? "semibold" : "regular" }, text = { classroot.caption } ],
+    caption: string = ""
+    ]
+
+
+// ── The app ─────────────────────────────────────────────────────────────────
+
+App [ appName = "MyTerms", minWidth = 480,
     theme = { app.systemDark ? SanFranciscoDark : SanFrancisco },
     fill = { provided("theme").background },
     textColor = { provided("theme").text },
 
-    // where the person is: the pulse's position, and the last label pressed
+    onReady() { app.canvas.fitToContent(40) },
 
-    t: number = 0.65,
-    lastPressed: string = "",
+    // ── the records: Kleindorfer's policy, the two parties' data stores, and
+    //    the agreements signed so far (one "signed" edge each)
 
-    onReady() { app.canvas.fitToContent(60) },
+    policies: Dataset [ schema = [ rows[]: Policy ] ] {
+        { "rows": [ { "terms": "SD-BASE", "policy": "Accept" }, { "terms": "SD-BY-DP", "policy": "Reject" } ] }
+        },
+    aliceStore: Dataset [ schema = [ rows[]: Entry ] ] { { "rows": [] } },
+    kleinStore: Dataset [ schema = [ rows[]: Entry ] ] { { "rows": [] } },
+    signed: Dataset [ schema = [ rows[]: Signed ] ] { { "rows": [] } },
+
+    policyOf(term: string) -> string {
+        return (app.policies.value?.rows ?? []).find((p) => p.terms == term)?.policy ?? "Reject"
+        },
+    entry(term: string, counterparty: string) -> Entry {
+        return ({ term: term, counterparty: counterparty, timestamp: new Date().toISOString() })
+        },
+
+    // ── where the negotiation is
+
+    offeredTerm: string = "",
+    hasDelegated: boolean = false,
+    acceptedCount: number = 0,
+    decision: string = { app.offeredTerm == "" ? "" : app.policyOf(app.offeredTerm) == "Accept" ? "yes" : "no" },
+    terms: string[] = { ["SD-BASE", "SD-BY-DP"] },
+
+    // Choosing a term is what completes step 3: the choice itself advances.
+
+    chooseTerm(term: string) {
+        app.offeredTerm = term
+        if (app.flow.stepId == "choose-term") { app.flow.jump("send"); app.flow.advance() }
+        },
+
+    // ── the machine. Its steps are the original's, one record each; its hooks
+    //    are the original's closures, written on the instance.
+
+    flow: StepMachine [ canvas = { app.canvas }, pulseDuration = 1800,
+        restartAt = { app.hasDelegated ? 1 : 0 },         // after the first run, start over skips delegation
+        steps = { [
+            ({ id: "delegate", title: "1", message: "Alice and Kleindorfer's delegate agency", actionLabel: "Delegate",
+               phase: 0,
+               run: [ ({ type: "clearPulse" }), ({ type: "pulse", edge: "delegates agency" }),
+                      ({ type: "pulse", edge: "delegates personal agency" }) ] }),
+            ({ id: "lookup", title: "2", message: "Alice looks up terms", actionLabel: "Lookup",
+               phase: 1, runningPhase: 2, completeAfterMs: 3600,
+               run: [ ({ type: "show", edge: "lookup" }), ({ type: "pulseRoundTrip", edge: "lookup" }) ],
+               cleanup: [ ({ type: "hide", edge: "lookup" }) ] }),
+            ({ id: "choose-term", title: "3", message: "Choose a term from Alice's list",
+               phase: 3, actionEnabled: false }),
+            ({ id: "send", title: "3", message: "Sending term to Alice's agent",
+               phase: 3,
+               run: [ ({ type: "show", edge: "send" }), ({ type: "pulse", edge: "send" }) ],
+               cleanup: [ ({ type: "hide", edge: "send" }) ] }),
+            ({ id: "proffer", title: "4", message: "Alice's agent proffers agreement", actionLabel: "Proffer",
+               phase: 4,
+               run: [ ({ type: "pulse", edge: "proffers" }) ] }),
+            ({ id: "consult", title: "5", message: "Kleindorfer's agent consults policy", actionLabel: "Consult Policy",
+               phase: 5, completeAfterMs: 3600,
+               run: [ ({ type: "show", edge: "consults policy" }), ({ type: "pulseRoundTrip", edge: "consults policy" }) ],
+               cleanup: [ ({ type: "hide", edge: "consults policy" }) ] }),
+            ({ id: "rejected", title: "6", message: "Agreement rejected", actionLabel: "Start Over",
+               phase: 7, restartOnAction: true }),
+            ({ id: "done", title: "6", message: "Agreement signed and posted to ledger", actionLabel: "Start Over",
+               phase: 7, restartOnAction: true })
+            ] },
+
+        // the numbering shifts by one once delegation is behind us (the original's stepLabel)
+
+        titleOf(s: Step) -> string {
+            const n = Number(s.title)
+            return isNaN(n) || s.id == "delegate" ? s.title : String(n - (app.hasDelegated ? 1 : 0))
+            },
+
+        // consulting the policy decides where the flow goes next
+
+        nextAfter(s: Step) -> string? {
+            if (s.id == "consult") return app.decision == "yes" ? "done" : "rejected"
+            return null
+            },
+
+        // what arriving at, or finishing, a step changes in the negotiation
+
+        entered(s: Step) {
+            if (s.id == "delegate") { app.offeredTerm = ""; app.acceptedCount = 0 }
+            },
+        completed(s: Step) {
+            if (s.id == "delegate") app.hasDelegated = true
+            if (s.id == "consult") {
+                const status = app.decision == "yes" ? "accepted" : "rejected"
+                app.aliceStore.set("/rows/-", app.entry(app.offeredTerm + " (" + status + ")", "Kleindorfer's"))
+                app.kleinStore.set("/rows/-", app.entry(app.offeredTerm + " (" + status + ")", "Alice"))
+                if (app.decision == "yes") {
+                    app.acceptedCount = app.acceptedCount + 1
+                    app.signed.set("/rows/-", ({ id: app.acceptedCount, term: app.offeredTerm }))
+                    }
+                }
+            },
+        restarted() {
+            app.offeredTerm = ""
+            app.acceptedCount = 0
+            app.signed.set("/rows", [])
+            }
+        ],
+
+    // ── the dialogs the edges and nodes open
+
+    edgeInfo: Dialog [ ],
+    story: Dialog [ ],
+    agreements: Dialog [ title = "Possible MyTerms Agreements",
+        buttons = { [ { id: "ok", label: "OK", default: true } ] },
+        Small [ caption = "Public Website" ],
+        View [ width = 100%,
+            layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+            Text [ text = "SD-BASE" ],
+            Control [ width = 24, height = 24, accessibilityLabel = "SD-BASE details",
+                press() { app.story.notice("SD-BASE", "The base level 'service delivery relationship' agreement is a very important piece of the MyTerms story. It is the base/default relationship agreement that should be in place for any individual using an agent to propose a MyTerms agreement to an organisation.") },
+                TextLabel [ x = center, y = center, fontSize = 14, textColor = { provided("theme").accent }, text = "ⓘ" ]
+                ]
+            ],
+        View [ width = 100%,
+            layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+            Text [ text = "SD-BY-DP" ],
+            Control [ width = 24, height = 24, accessibilityLabel = "SD-BY-DP details",
+                press() { app.story.notice("SD-BY-DP", "An agreement that indicates you are willing to provide access to specific data under your control for the purposes of Training and Operating AI technologies.") },
+                TextLabel [ x = center, y = center, fontSize = 14, textColor = { provided("theme").accent }, text = "ⓘ" ]
+                ]
+            ]
+        ],
+    audit: Dialog [ title = "Audit Trail",
+        buttons = { [ { id: "ok", label: "OK", default: true } ] },
+        Text [ fontWeight = semibold, text = { "Signed Agreement: " + app.offeredTerm } ],
+        Small [ caption = "Both parties have signed. Identical copies stored:" ],
+        View [ width = 100%,
+            layout: SimpleLayout [ axis = x, spacing = 24 ],
+            View [ layout: SimpleLayout [ axis = y, spacing = 2 ],
+                Text [ fontSize = 15, fontWeight = semibold, text = "Alice" ],
+                Text [ fontSize = 15, text = "Stored in personal data store" ],
+                Text [ fontSize = 15, textColor = #23885C, text = "Verified" ]
+                ],
+            View [ layout: SimpleLayout [ axis = y, spacing = 2 ],
+                Text [ fontSize = 15, fontWeight = semibold, text = "Kleindorfers" ],
+                Text [ fontSize = 15, text = "Stored in entity data store" ],
+                Text [ fontSize = 15, textColor = #23885C, text = "Verified" ]
+                ]
+            ],
+        Small [ caption = "Public record available on Public Website" ]
+        ],
+    edgePressed(label: string, id: string) {
+        if (id == "proffers") app.agreements.show()
+        else if (id.startsWith("signed")) app.audit.show()
+        else app.edgeInfo.notice(label, "Relationship: " + label + "\nEdge ID: " + id)
+        },
+
+    // ── the screen: a bar, and the canvas
 
     layout: SimpleLayout [ axis = y ],
 
     bar: View [ width = 100%, height = 48, padding = [0, 16, 0, 16],
         stroke = { [null, null, Stroke(1, provided("theme").line), null] },
         layout: SimpleLayout [ axis = x, spacing = 12, align = center ],
-        Text [ fontWeight = semibold, text = "Flow pilot" ],
-        Text [ fontSize = 13, textColor = { provided("theme").textMuted },
-            text = { app.lastPressed == "" ? "press the edge's label" : "pressed: " + app.lastPressed } ],
+        Text [ fontWeight = semibold, text = "MyTerms" ],
         Spacer [ ],
-        Text [ fontSize = 13, textColor = { provided("theme").textMuted }, text = { "pulse " + Math.round(app.t * 100) + "%" } ],
-        Slider [ width = 180, min = 0, max = 1, step = 0.01, accessibilityLabel = "Pulse position",
-            value = { app.t },
-            commit(v: number) { app.t = v }
-            ],
+        Text [ fontSize = 15, textColor = { provided("theme").textMuted },
+            text = { "step " + app.flow.stepId + " · phase " + app.flow.phase + (app.flow.running ? " · running" : "") } ],
         Button [ label = "Fit",
-            onClick() { app.canvas.fitToContent(60) }
+            onClick() { app.canvas.fitToContent(40) }
             ]
         ],
 
     canvas: FlowCanvas [ width = 100%, flexes = true,
 
-        alice: FlowNode [ x = 0, y = 0, width = 260, height = 120,
-            Text [ fontWeight = semibold, text = "Alice" ],
-            Text [ width = 100%, fontSize = 13, textColor = { provided("theme").textMuted },
-                text = "A person. Drag this card; the edge follows." ]
+        // the nodes, at the original's layout.json positions and widths
+
+        head: PhaseHeader [ x = 300, y = -400, flow = { app.flow } ],
+
+        person: ExplainerNode [ x = -160, y = -300, width = 440, title = "👤  Alice", magnetAt = 0.12,
+            detail = "An individual who presents credentials and agrees to contract terms.",
+            picker: Combobox [ width = 220, placeholder = "Choose a term...", accessibilityLabel = "Term to proffer",
+                visible = { app.flow.stepId == "choose-term" }, disabled = { app.offeredTerm != "" },
+                items = { app.terms },
+                value = { app.offeredTerm == "" ? null : app.offeredTerm },
+                commit(v: object) { if (v != null) app.chooseTerm("" + v) }
+                ],
+            Magnet [ x = end, ignoreLayout = true, y = 44, glyph = "⊂", accessibilityLabel = "Alice's terms",
+                press() { app.story.notice("Alice's Terms", "This magnet represents the person's side of the agreement. When attracted, it binds the person's chosen terms into the contract.") }
+                ],
+            Small [ bold = true, caption = "Personal Data Store" ],
+            StoreTable [ datapath = { app.aliceStore.value } ],
+            Text [ width = 100%, fontSize = 15, visible = { app.flow.phase == 7 && app.offeredTerm == "SD-BASE" && app.decision == "yes" },
+                text = "“Now I can do business with Kleindorfer's on a trusted basis.”" ],
+            Text [ width = 100%, fontSize = 15, visible = { app.flow.phase == 7 && app.offeredTerm == "SD-BY-DP" && app.decision == "no" },
+                text = "“I'm not sure I want to do business with Kleindorfer's.”" ]
             ],
 
-        agent: FlowNode [ x = 480, y = 240, width = 260, height = 120,
-            Text [ fontWeight = semibold, text = "Alice's agent" ],
-            Text [ width = 100%, fontSize = 13, textColor = { provided("theme").textMuted },
-                text = "Software acting on her behalf." ]
+        registry: ExplainerNode [ x = 360, y = -220, width = 320, title = "Possible MyTerms Agreements",
+            Small [ caption = "Public Website" ],
+            Small [ bold = true, caption = "SD-BASE" ],
+            Small [ caption = "The base level service delivery relationship agreement. The default agreement for any individual using an agent to propose a MyTerms agreement to an organisation. It says you only use my information to provide the service." ],
+            Small [ bold = true, caption = "SD-BY-DP" ],
+            Small [ caption = "Extends SD-BASE with a requirement for data portability." ]
             ],
 
-        delegates: FlowEdge [ from = { app.canvas.alice }, to = { app.canvas.agent },
-            fromPort = "bottom-right", toPort = "top-left",
-            label = "delegates agency", labelAt = 40,
-            pulse = { app.t },
-            pressLabel() { app.lastPressed = label }
+        entityAgent: ExplainerNode [ x = 820, y = -300, width = 300, title = "🤖  Kleindorfer's Agent", magnetAt = 0.22,
+            detail = "A software agent that acts on behalf of the entity to negotiate and record agreements.",
+            Magnet [ ignoreLayout = true, x = 8, y = 44, glyph = "⊃", accessibilityLabel = "Kleindorfer's Agent terms",
+                press() { app.story.notice("Kleindorfer's Agent Terms", "This magnet represents the entity agent's acceptance criteria. When attracted, it confirms the entity's willingness to bind to the offered terms.") }
+                ],
+            Small [ caption = "No term offered yet", visible = { app.flow.phase < 5 } ],
+            Text [ fontSize = 15, fontWeight = semibold, textColor = { provided("theme").accent },
+                visible = { app.flow.phase == 5 }, text = { "Received: " + app.offeredTerm } ],
+            Text [ fontSize = 15, fontWeight = semibold, textColor = #23885C,
+                visible = { app.flow.phase >= 6 && app.decision == "yes" }, text = { "Accepted: " + app.offeredTerm } ],
+            Text [ fontSize = 15, fontWeight = semibold, textColor = #D0342C,
+                visible = { app.flow.phase >= 6 && app.decision == "no" }, text = { "Rejected: " + app.offeredTerm } ]
+            ],
+
+        personAgent: ExplainerNode [ x = 360, y = 220, width = 300, title = "🤖  Alice's Agent",
+            detail = "A software agent that acts on behalf of the person to negotiate and record agreements.",
+            Small [ caption = "Waiting for term...", visible = { app.flow.phase < 4 && app.offeredTerm == "" } ],
+            Text [ fontSize = 15, fontWeight = semibold, textColor = { provided("theme").accent },
+                visible = { app.flow.phase >= 3 && app.offeredTerm != "" }, text = { "Received: " + app.offeredTerm } ]
+            ],
+
+        entity: ExplainerNode [ x = 780, y = 120, width = 480, title = "🏢  Kleindorfer's",
+            detail = "An organization that presents terms and agrees to contract completion.",
+            Small [ bold = true, caption = "Policy Store" ],
+            PolicyTable [ datapath = { app.policies.value } ],
+            Small [ bold = true, caption = "Data Store" ],
+            StoreTable [ datapath = { app.kleinStore.value } ]
+            ],
+
+        // the standing edges
+
+        delegatesPersonal: FlowEdge [ edgeId = "delegates personal agency", label = "delegates personal agency", labelAt = 40,
+            from = { app.canvas.person }, to = { app.canvas.personAgent }, fromPort = "bottom-left", toPort = "top-left",
+            pressLabel() { app.edgePressed(label, edgeId) }
+            ],
+        proffers: FlowEdge [ edgeId = "proffers", label = "proffers",
+            from = { app.canvas.personAgent }, to = { app.canvas.entityAgent }, fromPort = "right-top", toPort = "left-bottom",
+            pressLabel() { app.edgePressed(label, edgeId) }
+            ],
+        delegatesAgency: FlowEdge [ edgeId = "delegates agency", label = "delegates agency", labelAt = 30,
+            from = { app.canvas.entity }, to = { app.canvas.entityAgent }, fromPort = "top-right", toPort = "bottom-right",
+            pressLabel() { app.edgePressed(label, edgeId) }
+            ],
+
+        // the transient edges: declared, hidden, shown by their steps
+
+        lookup: FlowEdge [ edgeId = "lookup", label = "lookup", visible = false,
+            from = { app.canvas.person }, to = { app.canvas.registry }, fromPort = "right-top", toPort = "left-top",
+            pressLabel() { app.edgePressed(label, edgeId) }
+            ],
+        send: FlowEdge [ edgeId = "send", label = "send", labelAt = 60, visible = false,
+            from = { app.canvas.person }, to = { app.canvas.personAgent }, fromPort = "bottom-right", toPort = "top-right",
+            pressLabel() { app.edgePressed(label, edgeId) }
+            ],
+        consults: FlowEdge [ edgeId = "consults policy", label = "consults policy", visible = false,
+            from = { app.canvas.entityAgent }, to = { app.canvas.entity }, fromPort = "bottom-left", toPort = "top-left",
+            pressLabel() { app.edgePressed(label, edgeId) }
+            ],
+
+        // the signed agreements: one edge per record, magnet to magnet
+
+        signedEdges: View [ datapath = { app.signed.value },
+            FlowEdge [ datapath = :rows[], noArrow = true,
+                edgeId = { "signed-" + :id }, label = { "signed: " + :term + " ⊂⊃" },
+                from = { app.canvas.person }, to = { app.canvas.entityAgent }, fromPort = "right-magnet", toPort = "left-magnet",
+                pressLabel() { app.edgePressed(label, edgeId) }
+                ]
             ]
         ]
     ]
