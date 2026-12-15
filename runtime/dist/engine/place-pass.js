@@ -22,7 +22,7 @@
 // size is told 0 by `viewExtent` (the band rule), as on the object model.
 import { DeclareError, layoutConflictMessage, givenWidthMessage } from "../errors.js";
 import { kernel, afterSettle } from "../reactive.js";
-import { tmplOf, alive, onForget, paintsElsewhere } from "./store.js";
+import { tmplOf, alive, onForget, paintsElsewhere, parentOf } from "./store.js";
 import { value, write } from "./values.js";
 import { addInternalRule, ruleComputing, ruleYields, rulePercent, runningRule, ruleInfo } from "./rules.js";
 import { objectOf } from "./objects.js";
@@ -71,7 +71,10 @@ const GIVEN = new Map();
 /** Did `h`'s pass give its child `c` its `slot` at its last run? */
 export const passGave = (h, c, slot) => GIVEN.get(h)?.get(c)?.has(slot) === true;
 const BEFORE = new Map();
-onForget((h) => { GIVEN.delete(h); });
+// (a child going takes its value from before with it: its handle goes to another view next — a
+// chip of another row's — which must keep its own)
+onForget((h) => { GIVEN.delete(h); for (const [, slot] of SLOTS)
+    BEFORE.delete(h + ":" + slot); });
 /** Views whose arrangement a script stopped (`layout = null` at run time: layout.ts cancelLayout):
  *  their passes run no more. */
 export const LAYOUT_OFF = new Set();
@@ -171,7 +174,8 @@ function vacate(h, now) {
     // content — wakes this pass again, in the same settle)
     afterSettle(() => {
         for (const [c, slot] of back) {
-            if (!alive(c) || GIVEN.get(h)?.get(c)?.has(slot) === true)
+            // (only to a child of its own: a child that went has handed its handle to some other view)
+            if (!alive(c) || parentOf[c] !== h || GIVEN.get(h)?.get(c)?.has(slot) === true)
                 continue;
             if ((slot === "width" || slot === "height") && releaseSlot(c, slot))
                 continue;
