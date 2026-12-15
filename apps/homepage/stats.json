@@ -4,7 +4,7 @@
     "code": 595,
     "comment": 526,
     "blank": 331,
-    "wireGzip": 277419,
+    "wireGzip": 277503,
     "programGzip": 25259
   },
   "calendar": {
@@ -20,7 +20,7 @@
     "code": 1002,
     "comment": 259,
     "blank": 282,
-    "wireGzip": 216147,
+    "wireGzip": 216216,
     "programGzip": 19308
   },
   "desktop": {
@@ -28,7 +28,7 @@
     "code": 2028,
     "comment": 941,
     "blank": 580,
-    "wireGzip": 286314,
+    "wireGzip": 286385,
     "programGzip": 22607
   },
   "todo": {
