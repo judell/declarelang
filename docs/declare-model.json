@@ -1,7 +1,7 @@
 {
  "meta": {
   "version": 1,
-  "buildId": "582945922f99",
+  "buildId": "f524bd0b11e6",
   "note": "THE single documentation model — one walkable data structure for every documented element. Read by the docs app, the desktop's embedded docs, the link registry, the eval harness, and any agent. extract.mjs writes the doc tree (reference/roots/tree/guide/tenets) here; this tool augments the SAME file in place with spine/links/meta. One file, no intermediate.",
   "pipeline": {
    "assembledFrom": [
@@ -1815,6 +1815,7 @@
    "View": [
     "  $setData(path: string | readonly string[], v: any): void;",
     "  scrollIntoView(align?: \"start\" | \"nearest\", smooth?: boolean, inset?: number): void;",
+    "  _revealIndex(index: number, inset?: number): void;",
     "  scrollTo(y: number | { x?: number; y?: number }, glide?: { duration?: number; easing?: string }): void;",
     "  scrollToX(x: number, glide?: { duration?: number; easing?: string }): void;",
     "  scrollBy(dx: number, dy: number, glide?: { duration?: number; easing?: string }): void;",
@@ -5478,27 +5479,27 @@
    },
    "EC02F87": {
     "message": "… — inside { } a color is a string or a number: write \"…\" (or …), not a bare …",
-    "at": "expr.ts:354"
+    "at": "expr.ts:357"
    },
    "E19FCF6": {
     "message": "… — there are no percentages: read the parent and scale, so …% is { parent.… * … }",
-    "at": "expr.ts:368"
+    "at": "expr.ts:371"
    },
    "E363861": {
     "message": "… — a value in braces is a constraint, so an object's own braces would be the constraint's: write = { … }, the outer pair the constraint and the inner the object (a number, a string or an array can stand bare; an object can't)",
-    "at": "expr.ts:383"
+    "at": "expr.ts:386"
    },
    "E0292A2": {
     "message": "… — 'as T?' at the end of a line reads as the start of a ? : that the next line continues; end that line with ; or put the cast in parentheses: (v as Choice?)",
-    "at": "expr.ts:394"
+    "at": "expr.ts:397"
    },
    "E1694C2": {
     "message": "… — an attribute value is one expression, not statements; move the logic into a method and call it (e.g. { classroot.compute() })",
-    "at": "expr.ts:399"
+    "at": "expr.ts:402"
    },
    "E634BE1": {
     "message": "is not a valid method body — …",
-    "at": "expr.ts:480"
+    "at": "expr.ts:483"
    },
    "E4A1FB5": {
     "message": "FilePicker.save needs a file name: save(contents, { name: \"report.csv\" })",
@@ -17318,6 +17319,11 @@
     "title": "View.method.$setData",
     "kind": "reference"
    },
+   "View.method._revealIndex": {
+    "path": "docs/declare-model.json",
+    "title": "View.method._revealIndex",
+    "kind": "reference"
+   },
    "View.method.bounds": {
     "path": "docs/declare-model.json",
     "title": "View.method.bounds",
@@ -23636,6 +23642,28 @@
    "readOnly": true,
    "inheritedFrom": null
   },
+  "View.method._revealIndex": {
+   "id": "View.method._revealIndex",
+   "name": "_revealIndex",
+   "kind": "method",
+   "doc": "**Internal.** Reveals the record at `index` of the list this view replicates, the nearest way and clear of `inset`: a virtualized list by its window's record of every row's place, any other by the row's own `scrollIntoView(\"nearest\")`. `Table.showRow` uses it.",
+   "docSegs": [
+    {
+     "md": "**Internal.** Reveals the record at `index` of the list this view replicates, the nearest way and clear of `inset`: a virtualized list by its window's record of every row's place, any other by the row's own `scrollIntoView(\"nearest\")`. `Table.showRow` uses it.",
+     "code": []
+    }
+   ],
+   "api": false,
+   "internal": true,
+   "source": {
+    "file": "compiler/src/scaffold.ts",
+    "line": 0
+   },
+   "parent": "View",
+   "seeAlso": [],
+   "signature": "_revealIndex(index: number, inset?: number): void",
+   "returns": null
+  },
   "View.method.tabOrder": {
    "id": "View.method.tabOrder",
    "name": "tabOrder",
@@ -25118,6 +25146,7 @@
     "View.contentHeight"
    ],
    "methods": [
+    "View.method._revealIndex",
     "View.method.tabOrder",
     "View.method.draw",
     "View.method.$setData",
@@ -67993,7 +68022,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 391
+    "line": 394
    },
    "parent": "Table",
    "seeAlso": [],
@@ -68016,7 +68045,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 392
+    "line": 395
    },
    "parent": "Table",
    "seeAlso": [],
@@ -68062,7 +68091,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 494
+    "line": 497
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -68090,7 +68119,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 495
+    "line": 498
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -68113,7 +68142,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 522
+    "line": 525
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -68141,7 +68170,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 537
+    "line": 540
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -68169,7 +68198,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 542
+    "line": 545
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -68197,7 +68226,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 543
+    "line": 546
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -101008,7 +101037,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 391
+      "line": 394
      },
      "parent": "Table",
      "seeAlso": [],
@@ -101031,7 +101060,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 392
+      "line": 395
      },
      "parent": "Table",
      "seeAlso": [],
@@ -101548,7 +101577,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 494
+      "line": 497
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101576,7 +101605,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 495
+      "line": 498
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101599,7 +101628,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 522
+      "line": 525
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101627,7 +101656,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 537
+      "line": 540
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101655,7 +101684,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 542
+      "line": 545
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101683,7 +101712,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 543
+      "line": 546
      },
      "parent": "TableRow",
      "seeAlso": [],
