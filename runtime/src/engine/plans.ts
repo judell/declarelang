@@ -139,7 +139,9 @@ function variesByRow(cell: number, row: Handle): boolean {
   const i = t.rules.findIndex((r) => r.attr === attr);
   const p = homeOf(LIST_OF[row], t).plans.get(i >= 0 ? "r" + i : "c:" + attr);
   if (p !== undefined) {
-    if (p.state === "pending") decide(p);
+    // (one whose leader went is not decided now — what its leader's rule read went with it — and
+    // stays as it was until its hand-on)
+    if (p.state === "pending" && !ORPHANS.has(p)) decide(p);
     return p.state !== "shared";
   }
   // a rule of its own computes it (one no plan holds), the kernel does (a size from its children; a
@@ -224,8 +226,13 @@ function templateIn(row: Handle, t: Template | undefined): Handle {
  *  when there is none yet (`h` will lead). Asking decides a pending plan. `h` must be in a row. */
 export function planFor(h: Handle, key: string): Plan | null {
   if (OWN_ROW[ROW_OF[h]] === true) return null;
-  const p = homeOf(LIST_OF[ROW_OF[h]], tmplOf[h]!).plans.get(key);
+  const home = homeOf(LIST_OF[ROW_OF[h]], tmplOf[h]!), p = home.plans.get(key);
   if (p === undefined) return null;
+  // (a plan whose leader went earlier in this settle — a long scroll taking rows down and building
+  // others — waits for its hand-on; asked now, it is handed on now, to a row already built and never
+  // to `h`, still being bound: following it as it is would copy from a view already gone, or from
+  // whatever view was given its handle next. With no row to take it, it is dropped and `h` leads.)
+  if (ORPHANS.delete(p)) { handOnPlan(p, h); if (home.plans.get(key) !== p) return null; }
   if (p.state === "pending") decide(p);
   return p;
 }
@@ -316,7 +323,9 @@ function checkAll(): void {
   const ps = [...CHECK];
   CHECK.clear();
   for (const p of ps) {
-    if (p.state !== "shared") { PENDING.delete(p); continue; }
+    // (nor one whose leader landed and then went, in this settle: what it read and landed went with
+    // it, and its hand-on — after this check — binds a new leader, whose run its followers take)
+    if (p.state !== "shared" || ORPHANS.has(p)) { PENDING.delete(p); continue; }
     const row = ROW_OF[p.leader];
     let varies = false;
     for (const c of kernel().deps(p.rule)) if (variesByRow(c, row)) { varies = true; break; }
@@ -449,13 +458,14 @@ function handOn(): void {
   ORPHANS.clear();
   for (const p of ps) handOnPlan(p);
 }
-function handOnPlan(p: Plan): void {
+/** `building`: an instance being bound as the plan is asked (planFor), never its new leader. */
+function handOnPlan(p: Plan, building = -1): void {
   const old = p.leader;
   for (const f of p.home.instances) {
     // (a row already taken down — its list going down row by row — is never the new leader: a rule
     // bound to it would outlive it, and run as whatever view is given its handle next)
     // (nor one going down with it: its rule would run against a tree half taken down)
-    if (f === old || !alive(f) || going(f) || !follows(p, f)) continue;
+    if (f === old || f === building || !alive(f) || going(f) || !follows(p, f)) continue;
     p.leader = f;
     p.rule = p.bindOwn(f);
     PLAN_OF_RULE[p.rule] = p;

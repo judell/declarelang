@@ -133,7 +133,9 @@ function variesByRow(cell, row) {
     const i = t.rules.findIndex((r) => r.attr === attr);
     const p = homeOf(LIST_OF[row], t).plans.get(i >= 0 ? "r" + i : "c:" + attr);
     if (p !== undefined) {
-        if (p.state === "pending")
+        // (one whose leader went is not decided now — what its leader's rule read went with it — and
+        // stays as it was until its hand-on)
+        if (p.state === "pending" && !ORPHANS.has(p))
             decide(p);
         return p.state !== "shared";
     }
@@ -248,9 +250,18 @@ function templateIn(row, t) {
 export function planFor(h, key) {
     if (OWN_ROW[ROW_OF[h]] === true)
         return null;
-    const p = homeOf(LIST_OF[ROW_OF[h]], tmplOf[h]).plans.get(key);
+    const home = homeOf(LIST_OF[ROW_OF[h]], tmplOf[h]), p = home.plans.get(key);
     if (p === undefined)
         return null;
+    // (a plan whose leader went earlier in this settle — a long scroll taking rows down and building
+    // others — waits for its hand-on; asked now, it is handed on now, to a row already built and never
+    // to `h`, still being bound: following it as it is would copy from a view already gone, or from
+    // whatever view was given its handle next. With no row to take it, it is dropped and `h` leads.)
+    if (ORPHANS.delete(p)) {
+        handOnPlan(p, h);
+        if (home.plans.get(key) !== p)
+            return null;
+    }
     if (p.state === "pending")
         decide(p);
     return p;
@@ -360,7 +371,9 @@ function checkAll() {
     const ps = [...CHECK];
     CHECK.clear();
     for (const p of ps) {
-        if (p.state !== "shared") {
+        // (nor one whose leader landed and then went, in this settle: what it read and landed went with
+        // it, and its hand-on — after this check — binds a new leader, whose run its followers take)
+        if (p.state !== "shared" || ORPHANS.has(p)) {
             PENDING.delete(p);
             continue;
         }
@@ -532,13 +545,14 @@ function handOn() {
     for (const p of ps)
         handOnPlan(p);
 }
-function handOnPlan(p) {
+/** `building`: an instance being bound as the plan is asked (planFor), never its new leader. */
+function handOnPlan(p, building = -1) {
     const old = p.leader;
     for (const f of p.home.instances) {
         // (a row already taken down — its list going down row by row — is never the new leader: a rule
         // bound to it would outlive it, and run as whatever view is given its handle next)
         // (nor one going down with it: its rule would run against a tree half taken down)
-        if (f === old || !alive(f) || going(f) || !follows(p, f))
+        if (f === old || f === building || !alive(f) || going(f) || !follows(p, f))
             continue;
         p.leader = f;
         p.rule = p.bindOwn(f);

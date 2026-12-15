@@ -224,12 +224,13 @@ await (async () => {
   const schemas = { ...SCHEMAS, RichText: RichTextSchema };
   // Every function on the prototype chain below Object.prototype, minus
   // `constructor` and `$`-names — the runtime's own rule (instantiate.ts
-  // runtimeMember), applied to the class rather than an instance.
+  // runtimeMember), applied to the class rather than an instance — and `_`-names
+  // (internal: runtime-methods.ts).
   const chainMethods = (C) => {
     const out = new Set();
     for (let p = C.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
       for (const n of Object.getOwnPropertyNames(p)) {
-        if (n === "constructor" || n.startsWith("$")) continue;
+        if (n === "constructor" || n.startsWith("$") || n.startsWith("_")) continue;
         if (typeof Object.getOwnPropertyDescriptor(p, n).value === "function") out.add(n);
       }
     }
@@ -237,7 +238,9 @@ await (async () => {
   };
   // (a runtime that answers its classes' methods by name — the engine — is pinned by that answer;
   // else by the class's prototype chain)
-  const methodsOf = (name) => RUNTIME.runtimeMethodNames?.(name) ?? chainMethods(classes[name]);
+  // (its `_`-names are internal — the library's own calls into the runtime, documented
+  // **Internal.**: runtime-methods.ts — so neither pinned nor reachable)
+  const methodsOf = (name) => { const ns = RUNTIME.runtimeMethodNames?.(name); return ns != null ? new Set([...ns].filter((n) => !n.startsWith("_"))) : chainMethods(classes[name]); };
   await test("every schema has a runtime class to pin against, and every table key is a schema", () => {
     for (const s of Object.keys(schemas)) assert.ok(typeof classes[s] === "function" || RUNTIME.runtimeMethodNames?.(s) != null, `${s} has no runtime class here — add it to the pin`);
     for (const k of Object.keys(RUNTIME_METHODS)) assert.ok(schemas[k] !== undefined, `RUNTIME_METHODS.${k} names no schema`);
