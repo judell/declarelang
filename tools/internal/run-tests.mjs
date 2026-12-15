@@ -140,6 +140,7 @@ const SUITE = [
   "test/files-browser.test.mjs",
   "test/include-origin-browser.test.mjs",   // a program on another origin finds its includes beside it
   "test/virtual-recycle-browser.test.mjs",  // virtualized rows of replicated children: a far jump's give-back, the first fill
+  "test/showrow-virtual-browser.test.mjs",  // Table.showRow in a virtualized list: a far record, a kept row far off; long jumps
   "test/row-plan-slots.test.mjs",            // sibling views from one template in a row each keep their own plan
   "test/recycled-views.test.mjs",            // nothing of a view that went reaches the view built in its place
   "test/focused-input-retirement.test.mjs",  // a TextInput in a list's row: its row goes mid-edit; the first-built field's row goes
