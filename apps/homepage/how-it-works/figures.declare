@@ -9,7 +9,7 @@ script {
                 "app": 12.8,
                 "lib": 12.7,
                 "core": 54.9,
-                "view": 7.6,
+                "view": 7.7,
                 "backend": 18.8,
                 "input": 27.5,
                 "draw": 17.8,
@@ -25,8 +25,8 @@ script {
                 "app": 12.8,
                 "lib": 12.7,
                 "core": 54.2,
-                "view": 7.5,
-                "backend": 39.5,
+                "view": 7.6,
+                "backend": 39.6,
                 "input": 31,
                 "draw": 19.8,
                 "anim": 6,
@@ -41,7 +41,7 @@ script {
                 "app": 12.8,
                 "lib": 12.7,
                 "core": 54.9,
-                "view": 7.6,
+                "view": 7.7,
                 "backend": 8.8,
                 "input": 27.5,
                 "draw": 17.8,
@@ -54,12 +54,12 @@ script {
                 "ker": 0
             },
             "totals": {
-                "calDom": 195,
-                "calCanvas": 219.9,
-                "calMac": 167.3
+                "calDom": 195.1,
+                "calCanvas": 220,
+                "calMac": 167.4
             }
         },
-        "runtimeKB": 155.4,
+        "runtimeKB": 155.5,
         "kernelKB": 14.2,
         "kernelWasmRawKB": 27,
         "kernelLoaderKB": 2.9,

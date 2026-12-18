@@ -522,6 +522,9 @@ export const View = defineClass("View", Node, {
                 const said = (typeof __DECLARE_ACCESSIBILITY__ === "undefined" || __DECLARE_ACCESSIBILITY__) ? String(value(h, "accessibilityLabel") ?? "") : "";
                 const named = said || String(value(h, "label") ?? "");
                 RD.setLink?.(h, link, named);
+                // (a link given after the view was shown makes it one to read: the annotator takes it then,
+                // and names its <a> by the text it holds)
+                semanticsMarked(h);
                 if (String(value(h, "cursor") ?? "") === "")
                     RD.setCursor(h, link !== "" ? "pointer" : "");
             } },
@@ -568,6 +571,17 @@ export const View = defineClass("View", Node, {
             if (shown(h))
                 RD.scrollIntoView?.(h, align, smooth, inset);
         }),
+        // (internal: a Table's showRow) the record at `index` of the list this view replicates, brought
+        // into view the nearest way, clear of `inset` at the top: a windowed list by its window's
+        // ledger (its row built, kept far off, or not built), one built in full by that row's own
+        // reveal. Asked during the person's own scroll, it waits for its end, as scrollIntoView does.
+        _revealIndex: ((h, index, inset = 0) => {
+            if (value(h, "userScrolling") === true || anyScrolling(h)) {
+                afterUserScroll(h, () => revealRow(h, index, inset));
+                return;
+            }
+            revealRow(h, index, inset);
+        }),
         // a view made in it now, of a class by name, its props written as script would
         createView: ((h, tag, props) => createView(h, tag, props)),
         // to the top of its parent's children (painted last), or just beneath `below`
@@ -604,6 +618,19 @@ const rootGeo = (h) => geo(rootOf(h));
 /** What waits for the person's scroll of a view to end (a request made while they scroll). */
 const AFTER_SCROLL = new Map();
 function afterUserScroll(h, f) { AFTER_SCROLL.set(h, f); }
+// A windowed list's reveal is its window's (engine/window.ts, which ships only with a program that
+// writes `virtualize`: capabilities.ts) — it registers itself as it loads, possibly before this
+// module's own body has run in the import cycle: an uninitialized `var`, never reset by an initializer.
+// eslint-disable-next-line no-var
+var REVEAL_INDEX;
+export function provideRevealIndex(f) { REVEAL_INDEX = f; }
+function revealRow(h, index, inset) {
+    if (!alive(h) || REVEAL_INDEX?.(h, index, inset) === true)
+        return;
+    const row = kids[h].find((k) => k >= 0 && rowIndexOf(k) === index);
+    if (row !== undefined)
+        objectOf(row).scrollIntoView("nearest");
+}
 const anyScrolling = (h) => { for (let x = parentOf[h]; x >= 0; x = parentOf[x])
     if (value(x, "userScrolling") === true)
         return true; return false; };

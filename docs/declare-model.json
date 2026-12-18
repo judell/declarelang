@@ -1,7 +1,7 @@
 {
  "meta": {
   "version": 1,
-  "buildId": "614ff81d0a1f",
+  "buildId": "c5f3b83ce3b3",
   "note": "THE single documentation model — one walkable data structure for every documented element. Read by the docs app, the desktop's embedded docs, the link registry, the eval harness, and any agent. extract.mjs writes the doc tree (reference/roots/tree/guide/tenets) here; this tool augments the SAME file in place with spine/links/meta. One file, no intermediate.",
   "pipeline": {
    "assembledFrom": [
@@ -1816,6 +1816,7 @@
    "View": [
     "  $setData(path: string | readonly string[], v: any): void;",
     "  scrollIntoView(align?: \"start\" | \"nearest\", smooth?: boolean, inset?: number): void;",
+    "  _revealIndex(index: number, inset?: number): void;",
     "  scrollTo(y: number | { x?: number; y?: number }, glide?: { duration?: number; easing?: string }): void;",
     "  scrollToX(x: number, glide?: { duration?: number; easing?: string }): void;",
     "  scrollBy(dx: number, dy: number, glide?: { duration?: number; easing?: string }): void;",
@@ -16996,6 +16997,11 @@
     "title": "View.method.$setData",
     "kind": "reference"
    },
+   "View.method._revealIndex": {
+    "path": "docs/declare-model.json",
+    "title": "View.method._revealIndex",
+    "kind": "reference"
+   },
    "View.method.bounds": {
     "path": "docs/declare-model.json",
     "title": "View.method.bounds",
@@ -23010,7 +23016,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 453
+    "line": 456
    },
    "parent": "View",
    "seeAlso": [],
@@ -23034,7 +23040,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 454
+    "line": 457
    },
    "parent": "View",
    "seeAlso": [],
@@ -23058,7 +23064,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 457
+    "line": 460
    },
    "parent": "View",
    "seeAlso": [],
@@ -23082,7 +23088,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 460
+    "line": 463
    },
    "parent": "View",
    "seeAlso": [],
@@ -23106,7 +23112,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 461
+    "line": 464
    },
    "parent": "View",
    "seeAlso": [],
@@ -23130,7 +23136,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 462
+    "line": 465
    },
    "parent": "View",
    "seeAlso": [],
@@ -23154,7 +23160,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 463
+    "line": 466
    },
    "parent": "View",
    "seeAlso": [],
@@ -23178,7 +23184,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 464
+    "line": 467
    },
    "parent": "View",
    "seeAlso": [],
@@ -23274,7 +23280,7 @@
    "internal": false,
    "source": {
     "file": "runtime/src/classes/view.ts",
-    "line": 458
+    "line": 461
    },
    "parent": "View",
    "seeAlso": [],
@@ -23347,6 +23353,28 @@
    "parent": "View",
    "seeAlso": [],
    "signature": "scrollIntoView(align?: \"start\" | \"nearest\", smooth?: boolean, inset?: number): void",
+   "returns": null
+  },
+  "View.method._revealIndex": {
+   "id": "View.method._revealIndex",
+   "name": "_revealIndex",
+   "kind": "method",
+   "doc": "**Internal.** Reveals the record at `index` of the list this view replicates, the nearest way and clear of `inset`: a virtualized list by its window's record of every row's place, any other by the row's own `scrollIntoView(\"nearest\")`. `Table.showRow` uses it.",
+   "docSegs": [
+    {
+     "md": "**Internal.** Reveals the record at `index` of the list this view replicates, the nearest way and clear of `inset`: a virtualized list by its window's record of every row's place, any other by the row's own `scrollIntoView(\"nearest\")`. `Table.showRow` uses it.",
+     "code": []
+    }
+   ],
+   "api": false,
+   "internal": true,
+   "source": {
+    "file": "compiler/src/scaffold.ts",
+    "line": 0
+   },
+   "parent": "View",
+   "seeAlso": [],
+   "signature": "_revealIndex(index: number, inset?: number): void",
    "returns": null
   },
   "View.method.scrollTo": {
@@ -24586,6 +24614,7 @@
     "View.method.onKeyDown",
     "View.method.$setData",
     "View.method.scrollIntoView",
+    "View.method._revealIndex",
     "View.method.scrollTo",
     "View.method.scrollToX",
     "View.method.scrollBy",
@@ -67326,7 +67355,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 391
+    "line": 394
    },
    "parent": "Table",
    "seeAlso": [],
@@ -67349,7 +67378,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 392
+    "line": 395
    },
    "parent": "Table",
    "seeAlso": [],
@@ -67395,7 +67424,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 494
+    "line": 497
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -67423,7 +67452,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 495
+    "line": 498
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -67446,7 +67475,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 522
+    "line": 525
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -67474,7 +67503,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 537
+    "line": 540
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -67502,7 +67531,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 542
+    "line": 545
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -67530,7 +67559,7 @@
    "internal": false,
    "source": {
     "file": "library/table.declare",
-    "line": 543
+    "line": 546
    },
    "parent": "TableRow",
    "seeAlso": [],
@@ -79130,7 +79159,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 453
+      "line": 456
      },
      "parent": "View",
      "seeAlso": [],
@@ -79154,7 +79183,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 454
+      "line": 457
      },
      "parent": "View",
      "seeAlso": [],
@@ -79178,7 +79207,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 457
+      "line": 460
      },
      "parent": "View",
      "seeAlso": [],
@@ -79202,7 +79231,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 460
+      "line": 463
      },
      "parent": "View",
      "seeAlso": [],
@@ -79226,7 +79255,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 461
+      "line": 464
      },
      "parent": "View",
      "seeAlso": [],
@@ -79250,7 +79279,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 462
+      "line": 465
      },
      "parent": "View",
      "seeAlso": [],
@@ -79274,7 +79303,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 463
+      "line": 466
      },
      "parent": "View",
      "seeAlso": [],
@@ -79298,7 +79327,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 464
+      "line": 467
      },
      "parent": "View",
      "seeAlso": [],
@@ -79394,7 +79423,7 @@
      "internal": false,
      "source": {
       "file": "runtime/src/classes/view.ts",
-      "line": 458
+      "line": 461
      },
      "parent": "View",
      "seeAlso": [],
@@ -100539,7 +100568,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 391
+      "line": 394
      },
      "parent": "Table",
      "seeAlso": [],
@@ -100562,7 +100591,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 392
+      "line": 395
      },
      "parent": "Table",
      "seeAlso": [],
@@ -101079,7 +101108,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 494
+      "line": 497
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101107,7 +101136,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 495
+      "line": 498
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101130,7 +101159,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 522
+      "line": 525
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101158,7 +101187,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 537
+      "line": 540
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101186,7 +101215,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 542
+      "line": 545
      },
      "parent": "TableRow",
      "seeAlso": [],
@@ -101214,7 +101243,7 @@
      "internal": false,
      "source": {
       "file": "library/table.declare",
-      "line": 543
+      "line": 546
      },
      "parent": "TableRow",
      "seeAlso": [],

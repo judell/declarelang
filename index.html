@@ -63,7 +63,7 @@
 <a href="apps/desktop/desktop.declare"><p>Declare Desktop</p></a>
 <a href="apps/desktop/desktop.declare"><img loading="lazy" src="apps/homepage/shots/desktop-dark.webp"></a>
 <p>Windows that drag, resize and minimize into live thumbnails, a magnifying dock, and apps running inside its windows, all in one program.</p>
-<p>3557 lines — 2032 code, 943 comment · 282 <span>kb</span> over the wire as deployed · every pixel drawn from shapes, no image assets</p>
+<p>3557 lines — 2032 code, 943 comment · 283 <span>kb</span> over the wire as deployed · every pixel drawn from shapes, no image assets</p>
 <a href="apps/desktop/desktop.declare?viewer"><p>View &amp; edit source</p></a>
 <a href="apps/tracker/tracker.declare"><p>Declare Tracker</p></a>
 <a href="apps/tracker/tracker.declare"><img loading="lazy" src="apps/homepage/shots/tracker-dark.webp"></a>
@@ -719,7 +719,7 @@ npm start</code></pre>
 <p>components, a store, re-rendering</p>
 <p>Button, Slider, SimpleLayout: the same kind of code as yours</p>
 <p>Runtime</p>
-<p>decides everything below: ~155 KB gz</p>
+<p>decides everything below: ~156 KB gz</p>
 <p>Kernel — C, as WebAssembly or linked natively</p>
 <p>the settle and the geometry rules: 14.2 KB gzipped, as shipped</p>
 <p>render seam · one interface, 73 methods</p>
@@ -805,7 +805,7 @@ npm start</code></pre>
 <p>DOM backend</p>
 <p>18.8 KB</p>
 <p>View</p>
-<p>7.6 KB</p>
+<p>7.7 KB</p>
 <p>Input, focus, gestures, scrolling</p>
 <p>27.5 KB</p>
 <p>Draw &amp; compositing</p>
@@ -826,7 +826,7 @@ npm start</code></pre>
 <p>Library</p>
 <p>12.7 KB</p>
 <p>Runtime</p>
-<p>155.5 KB</p>
+<p>155.6 KB</p>
 <p>Kernel</p>
 <p>14.2 KB</p>
 <img loading="lazy" src="apps/homepage/how-it-works/desktop-dom.webp">
@@ -881,7 +881,7 @@ npm start</code></pre>
   // The deployed .declare source is the source of truth; the precompiled artifact
   // is a self-VALIDATING cache (re-probed against the source), never a thing to
   // hand-sync. Paths are relative to this file → the tree is subpath-portable.
-  import boot from "./bundles/declare-boot.js?v=614ff81d0a1f";
+  import boot from "./bundles/declare-boot.js?v=c5f3b83ce3b3";
   // `launcher: true` — a bare-path query on THIS entry page launches that program
   // (index.html?apps/calendar): install the SW first, then navigate, so the target
   // URL runs even on a cold static visit. See boot-uniform.js launchTarget().
