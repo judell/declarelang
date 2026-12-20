@@ -9,7 +9,7 @@ For Declare itself — the language, documentation, and live demos — see upstr
 
 ## Work in flight
 
-Our active branches, upstream pull requests, issues, worktrees, and downstream app pins are tracked in the **work in flight** map at [maps/workspace/d-map.json](maps/workspace/d-map.json).
+Our active branches, upstream pull requests, issues, worktrees, and downstream app pins are tracked in the **[work in flight map](https://judell.github.io/cognitive-tours/?repo=judell/declarelang&branch=studio-fixes&map=workspace)** (source: [maps/workspace/d-map.json](maps/workspace/d-map.json)).
 
 - **`studio-fixes`** is the local staging branch that downstream checkouts build against (`DECLARE_HOME=../declarelang`), carrying upstream `main` plus fixes awaiting upstream merge and fork-only experiments (such as `apps/explainers/toolkit/`).
 - Verified fixes are offered upstream to `davidtemkin/declarelang` as focused PRs off upstream `main` (for example [#44](https://github.com/davidtemkin/declarelang/pull/44), [#46](https://github.com/davidtemkin/declarelang/pull/46), and [#48](https://github.com/davidtemkin/declarelang/pull/48)).
