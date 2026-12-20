@@ -54,12 +54,12 @@ script {
                 "ker": 0
             },
             "totals": {
-                "calDom": 197,
-                "calCanvas": 221.8,
+                "calDom": 197.1,
+                "calCanvas": 221.9,
                 "calMac": 167.5
             }
         },
-        "runtimeKB": 154.8,
+        "runtimeKB": 154.9,
         "kernelKB": 16.5,
         "kernelWasmRawKB": 33,
         "kernelLoaderKB": 2.9,
