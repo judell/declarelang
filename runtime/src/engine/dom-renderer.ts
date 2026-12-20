@@ -10,6 +10,7 @@
 // element (dom-backend.ts), which holds that feature's state; everything else about the view stays
 // as this renderer writes it.
 
+import { SLOW } from "./slow.js";
 import type { Renderer, Handle } from "./renderer.js";
 import type { Bitmap, EditableSpec, InputSink, InputWants, RichNode, MaskSpec } from "../backend.js";
 import { allowedRef } from "../backend.js";
@@ -496,8 +497,9 @@ function makeDomRenderer(): DomRenderer {
       const wasL = styleOf(h, e, "left"), wasT = styleOf(h, e, "top");
       if (samePx(wasL, l) && samePx(wasT, t) && OBJ[h] === undefined) return;
       // (a move: a box that moves every frame gets a layer while it moves; a clone's first place is
-      // its placing, not a move from its recipe's)
-      if (moved && (wasL !== "" || wasT !== "") && CLONED[h] === undefined) bare.moved(e);
+      // its placing, not a move from its recipe's, and so is any write before the view is in its
+      // parent — its x, then its y, as it is first shown)
+      if (moved && (wasL !== "" || wasT !== "") && CLONED[h] === undefined && !FRESH.has(h)) bare.moved(e);
       setStyle(h, e, "left", l); setStyle(h, e, "top", t);
       anchorEnds(e);
       return;
@@ -568,6 +570,8 @@ function makeDomRenderer(): DomRenderer {
     },
     has: (h: Handle): boolean => get(h) !== undefined,
     keepRecipe(h: Handle, key: object): boolean {
+      // (the shortcut off: every view makes its own elements — engine/slow.ts)
+      if (SLOW.has("recipe")) return false;
       if (RECIPES.has(key)) return true;
       const e = el[h];
       if (e === undefined || h < 0 || OBJ[h] !== undefined) return false;

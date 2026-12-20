@@ -57,7 +57,7 @@ import { read, write, value } from "./values.js";
 import { addInternalRule, nameRule, noteLateRow } from "./rules.js";
 import { build, discard, membersOf, fireInitTree, retireTree } from "./build.js";
 import { showRecord } from "./data.js";
-import { asRow, armRow, rowTouched } from "./plans.js";
+import { armRow, rowTouched, wroteByScript } from "./wrote.js";
 import { listParts, setRows, setRowIndex, provideWindowedCount, childSlot, rowIndexOf, fullRows, recordOfRow, replicationName } from "./replicate.js";
 import { report } from "./stack-pass.js";
 import { RD, whenShown } from "./host.js";
@@ -67,8 +67,6 @@ import type { ChildSpec } from "./template.js";
 import { kernel, isTracking, trackCell, touchCell, afterSettle, untracked, runEngineRule } from "../reactive.js";
 import { dropAxis, bindAxis } from "./extent.js";
 import { provideWindowFacts } from "./list-facts.js";
-import { provideRevealIndex } from "../classes/view.js";
-import { wroteByScript } from "./plans.js";
 import { slotTaken } from "./place-pass.js";
 import { sizedByRun } from "./stack-pass.js";
 import { provideWindowedTest, heldAtEnd, readsAtEnd, correctScroll } from "./scroll-anchor.js";
@@ -690,7 +688,7 @@ function reconcile(w: Win, arr: readonly unknown[], sc: Handle, want: readonly n
       repointed.push({ view: v, id });
     } else {
       const quiet = w.inited.has(id);
-      v = asRow(h, () => build(t, h, parts.scope, (x) => { showRecord(x, rec); setRowIndex(x, i); if (w.lastP !== null && w.booted) noteLateRow(x); }, quiet));
+      v = build(t, h, parts.scope, (x) => { showRecord(x, rec); setRowIndex(x, i); if (w.lastP !== null && w.booted) noteLateRow(x); }, quiet);
       made.push(v);
     }
     w.rows.set(id, { view: v, index: i, aria: -1 });
@@ -830,7 +828,27 @@ function inViewOf(h: Handle): [number, number] | undefined {
   const last = w.inViewTo > w.inViewFrom && w.ledger.offset(w.inViewTo) >= w.inViewEdge - 0.5 ? w.inViewTo - 1 : w.inViewTo;
   return [w.inViewFrom, last];
 }
-provideWindowFacts({ active: activeOf, inView: inViewOf });
+/** The record at `index` of the list `h` windows, brought into view: its place and its extent are the
+ *  ledger's, whether its row is built, kept far from the window, or not built at all; `inset` at the
+ *  scroller's top is not room to show it in (a grid's pinned header). "nearest": a record in view
+ *  whole is not moved to, one above lands at the top, one below at the bottom (one taller than the
+ *  view, at the top); "start": at the top. False: `h` windows no list now. */
+function revealAt(h: Handle, index: number, align: "start" | "nearest", smooth: boolean, inset: number): boolean {
+  const w = WINDOW[h];
+  if (w === undefined || !w.active) return false;
+  if (!(index >= 0 && index < w.items.length)) return true;
+  const sc = untracked(() => scrollerOf(h));
+  if (sc < 0) return true;
+  const top = untracked(() => offsetTo(w, sc)) + w.leading + w.ledger.offset(index) + w.dev;
+  const height = w.ledger.offset(index + 1) - w.ledger.offset(index) - w.gap;
+  const y = val(sc, "scrollY"), viewH = val(sc, "height");
+  let to: number | null = null;
+  if (align === "start" || top - inset < y) to = top - inset;
+  else if (top + height > y + viewH) to = Math.min(top - inset, top + height - viewH);
+  if (to !== null) (objectOf(sc) as unknown as { scrollTo: (y: number, glide?: object) => void }).scrollTo(Math.max(0, to), smooth ? {} : undefined);
+  return true;
+}
+provideWindowFacts({ active: activeOf, inView: inViewOf, items: (h) => { const w = WINDOW[h]; return w !== undefined && w.active ? w.items : undefined; }, reveal: revealAt });
 provideWindowRows((h) => { const w = WINDOW[h]; return w !== undefined && w.active ? w.rows.size : -1; });
 
 /** The inspector's diagnostic (materialization.md §3.6). */
@@ -844,29 +862,6 @@ export interface Block {
   navigateTo(index: number): void;
   info(): MaterializationDiag;
 }
-
-/** Bring the record at `index` of the list `h` windows into view, the nearest way (View._revealIndex,
- *  a Table's showRow): its place and its extent are the ledger's, whether its row is built, kept
- *  far from the window, or not built at all; `inset` at the scroller's top is not room to show it
- *  in (a grid's pinned header). A record in view whole is not moved to. False: `h` windows no list
- *  now (built in full, it has a row for every record: the caller reveals that row itself). */
-function revealIndex(h: Handle, index: number, inset: number): boolean {
-  const w = WINDOW[h];
-  if (w === undefined || !w.active) return false;
-  if (!(index >= 0 && index < w.items.length)) return true;
-  const sc = untracked(() => scrollerOf(h));
-  if (sc < 0) return true;
-  const top = untracked(() => offsetTo(w, sc)) + w.leading + w.ledger.offset(index) + w.dev;
-  const height = w.ledger.offset(index + 1) - w.ledger.offset(index) - w.gap;
-  const y = val(sc, "scrollY"), viewH = val(sc, "height");
-  let to: number | null = null;
-  if (top - inset < y) to = top - inset;
-  else if (top + height > y + viewH) to = Math.min(top - inset, top + height - viewH);   // (taller than the view: its top)
-  if (to !== null) (objectOf(sc) as unknown as { scrollTo: (y: number) => void }).scrollTo(Math.max(0, to));
-  return true;
-}
-
-provideRevealIndex(revealIndex);
 
 /** The lists `view` holds, in its children's order. */
 export function blocksOf(view: unknown): Block[] {

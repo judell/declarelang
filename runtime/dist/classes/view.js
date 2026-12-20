@@ -9,6 +9,7 @@
 // BLOCK LAYOUT. Geometry, the transform, scrolling and visibility are block cells (numbers and
 // booleans), at offsets every subclass keeps (describe.ts): the kernel reads them for its native
 // layouts, extents and visibility (`kernelViewLayout` below hands it those offsets).
+import { formulaRefuses } from "../engine/values.js";
 import { maySet } from "../engine/template.js";
 import { noteOverlay } from "../outside.js";
 import { onScreenOf, apparentScaleOf, visibleRectOf } from "../engine/visibility.js";
@@ -16,9 +17,10 @@ import { focusedOf, containsFocusOf } from "../engine/facts.js";
 import { rowIndexOf, addChild, raiseChild } from "../engine/replicate.js";
 import { objectOf, handleOf, creatingProps, providePaintGuests } from "../engine/objects.js";
 import { build, realize, realizeWaiting, realizeUnder, DEFERRAL, discard } from "../engine/build.js";
-import { hitAt, boxContains, rootFrameBox, rootTransform, transformBetween, rootFrameOrigin, markGeometry, noteUserScroll } from "../interaction.js";
+import { hitAt, boxContains, rootFrameBox, rootTransform, transformBetween, rootFrameOrigin, noteUserScroll } from "../interaction.js";
+import { markReach, provideReachGuests } from "../engine/reach.js";
 import { keyDefaulted } from "../view-facts.js";
-import { afterSettle, untracked } from "../reactive.js";
+import { afterSettle, untracked, settlePending, isSettling } from "../reactive.js";
 import { defineClass, setViewFixed } from "../engine/describe.js";
 import { RD, shown, whenShown } from "../engine/host.js";
 import { kids, parentOf, alive, tmplOf, rootOf, onForget, PAINTS_IN, paintsElsewhere, side as SIDE_VALUES } from "../engine/store.js";
@@ -40,7 +42,7 @@ import { slotTaken, refuseNoContentLength } from "../engine/place-pass.js";
 import { noteNegative } from "../engine/negative-size.js";
 import { strokeEqual, fillEqual, shadowEqual, backdropEqual, filtersEqual } from "../value.js";
 import { DeclareError } from "../errors.js";
-import { visibleRows, isVirtualized } from "../engine/list-facts.js";
+import { visibleRows, isVirtualized, rowOfItem, rowOfView, scrollRowNow, scrollItemNow } from "../engine/list-facts.js";
 import { markStencil } from "../engine/drawing.js";
 import { contractGaps, contractMessage } from "../a11y-roles.js";
 import { provide } from "../engine/provide.js";
@@ -145,7 +147,8 @@ function mayPad(t) {
     return (def != null && def !== 0) || maySet(t, "padding");
 }
 function lead(h, side) {
-    const p = parentOf[h];
+    // (a view that paints in another's frame is placed in that view's coordinates: its inset)
+    const p = PAINTS_IN[h] ?? parentOf[h];
     if (p < 0)
         return 0;
     // (one whose template never pads, and no script has written it: none)
@@ -571,17 +574,18 @@ export const View = defineClass("View", Node, {
             if (shown(h))
                 RD.scrollIntoView?.(h, align, smooth, inset);
         }),
-        // (internal: a Table's showRow) the record at `index` of the list this view replicates, brought
-        // into view the nearest way, clear of `inset` at the top: a windowed list by its window's
-        // ledger (its row built, kept far off, or not built), one built in full by that row's own
-        // reveal. Asked during the person's own scroll, it waits for its end, as scrollIntoView does.
-        _revealIndex: ((h, index, inset = 0) => {
-            if (value(h, "userScrolling") === true || anyScrolling(h)) {
-                afterUserScroll(h, () => revealRow(h, index, inset));
-                return;
-            }
-            revealRow(h, index, inset);
+        // A LIST'S RECORDS, by record and by index (engine/list-facts.ts): a record's row, and a record
+        // brought into view whether its row is built or not. Asked from a handler, after the writes the
+        // handler made have settled (insert a record, then show it); during the person's own scroll,
+        // after it ends, as scrollIntoView
+        scrollRowIntoView: ((h, index, align, smooth, inset) => {
+            afterWrites(() => showRow(h, Number(index), align ?? "nearest", smooth === true, Number(inset ?? 0) || 0));
         }),
+        scrollItemIntoView: ((h, item, align, smooth, inset) => {
+            afterWrites(() => showItem(h, item, align ?? "nearest", smooth === true, Number(inset ?? 0) || 0));
+        }),
+        rowOfItem: ((h, item) => rowOfItem(h, item)),
+        rowOfView: ((h, v) => { const x = v == null ? -1 : handleOf(v); return x < 0 ? -1 : rowOfView(h, x); }),
         // a view made in it now, of a class by name, its props written as script would
         createView: ((h, tag, props) => createView(h, tag, props)),
         // to the top of its parent's children (painted last), or just beneath `below`
@@ -595,14 +599,14 @@ export const View = defineClass("View", Node, {
     rules: [bindAutoExtent, bindLayout, bindDraw, bindAnchor],
 });
 // What moves, sizes, shows, transforms or clips a view: each host write of it tells the hit walk its
-// reach is stale (interaction.ts markGeometry) — so `hovered` follows a view moving, scrolling or
+// reach is stale (engine/reach.ts markReach) — so `hovered` follows a view moving, scrolling or
 // arriving under a resting pointer, and a press finds views where they are now (main's afterPush).
 // The scroll offsets, which the host writes, mark it in values.ts write.
 for (const n of ["x", "y", "width", "height", "visible", "padding", "scale", "scaleX", "scaleY", "rotation", "skewX", "skewY",
     "pivotX", "pivotY", "rotateX", "rotateY", "translateZ", "scrolls", "clip", "ignoreClip", "ignoreScroll", "paintsIn", "pointerEvents", "link", "tooltipLabel"]) {
     const spec = View.attrs[n], put = spec?.put;
     if (put !== undefined)
-        spec.put = (h) => { markGeometry(objectOf(h)); put(h); };
+        spec.put = (h) => { markReach(h); put(h); };
 }
 /** The fields the kernel reads on every view (kernel_view_layout). Every view's block starts with
  *  the CORE ones, then the padding totals its extents read and where its EXTENSION is; the rest —
@@ -618,22 +622,38 @@ const rootGeo = (h) => geo(rootOf(h));
 /** What waits for the person's scroll of a view to end (a request made while they scroll). */
 const AFTER_SCROLL = new Map();
 function afterUserScroll(h, f) { AFTER_SCROLL.set(h, f); }
-// A windowed list's reveal is its window's (engine/window.ts, which ships only with a program that
-// writes `virtualize`: capabilities.ts) — it registers itself as it loads, possibly before this
-// module's own body has run in the import cycle: an uninitialized `var`, never reset by an initializer.
-// eslint-disable-next-line no-var
-var REVEAL_INDEX;
-export function provideRevealIndex(f) { REVEAL_INDEX = f; }
-function revealRow(h, index, inset) {
-    if (!alive(h) || REVEAL_INDEX?.(h, index, inset) === true)
-        return;
-    const row = kids[h].find((k) => k >= 0 && rowIndexOf(k) === index);
-    if (row !== undefined)
-        objectOf(row).scrollIntoView("nearest");
-}
 const anyScrolling = (h) => { for (let x = parentOf[h]; x >= 0; x = parentOf[x])
     if (value(x, "userScrolling") === true)
         return true; return false; };
+/** Now, or — writes still to settle — once they have. */
+function afterWrites(f) { if (settlePending() || isSettling())
+    afterSettle(f);
+else
+    f(); }
+/** The record at `index` of `h`'s list into view (scrollRowIntoView). */
+function showRow(h, index, align, smooth, inset) {
+    if (!alive(h))
+        return;
+    if (value(h, "userScrolling") === true || anyScrolling(h)) {
+        afterUserScroll(h, () => showRow(h, index, align, smooth, inset));
+        return;
+    }
+    // (a windowed list scrolls its scroller to the place — a request a hidden one holds until shown, as
+    // scrollTo's is; a list built in full reveals the row, which must be on the page)
+    scrollRowNow(h, index, align, smooth, inset, (row) => { if (shown(row))
+        RD.scrollIntoView?.(row, align, smooth, inset); });
+}
+/** `item` of `h`'s lists into view (scrollItemIntoView). */
+function showItem(h, item, align, smooth, inset) {
+    if (!alive(h))
+        return;
+    if (value(h, "userScrolling") === true || anyScrolling(h)) {
+        afterUserScroll(h, () => showItem(h, item, align, smooth, inset));
+        return;
+    }
+    scrollItemNow(h, item, align, smooth, inset, (row) => { if (shown(row))
+        RD.scrollIntoView?.(row, align, smooth, inset); });
+}
 function scrollTo(h, y, glide) {
     if (value(h, "userScrolling") === true) {
         afterUserScroll(h, () => scrollTo(h, y, glide));
@@ -710,9 +730,19 @@ export function createInline(h, cls, attrs, provides) {
     return k;
 }
 export function createView(h, tag, props) {
+    if (formulaRefuses("createView"))
+        return null;
     const k = build(templateFor(tag, rootOf(h)), h, rootOf(h));
     addChild(h, k);
     const o = objectOf(k);
+    // (a name the class does not have would be set on the object and read by nothing: refused, naming it)
+    if (props != null)
+        for (const n of Object.keys(props)) {
+            if (!(n in o)) {
+                discard(k);
+                throw new DeclareError(`createView: ${tag} has no attribute '${n}'`);
+            }
+        }
     if (props != null)
         creatingProps(k, () => { for (const [n, v] of Object.entries(props))
             o[n] = v; });
@@ -817,6 +847,9 @@ function putPaintsIn(h) {
     }
     if (shown(h) && (away === undefined || shown(away)))
         RD.travelWith?.(h, away ?? -1);
+    // its place is in its new frame's coordinates, under that frame's inset
+    putX(h);
+    putY(h);
 }
 /** The views painting in another's frame: one shown before its host travels when the host is. */
 const GUESTS = new Set();
@@ -826,6 +859,8 @@ export function paintGuestsOf(h) { const out = []; for (const g of GUESTS)
     if (PAINTS_IN[g] === h)
         out.push(g); return out; }
 providePaintGuests(paintGuestsOf);
+const NO_GUESTS = Object.freeze([]);
+provideReachGuests((h) => (GUESTS.size === 0 ? NO_GUESTS : paintGuestsOf(h)));
 // (either order: a host shown after its guests takes them in; a guest shown after its host — a focus
 // ring first shown when the focus arrives — goes to it)
 whenShown((h) => {

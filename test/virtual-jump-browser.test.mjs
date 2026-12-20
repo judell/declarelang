@@ -1,21 +1,17 @@
+// LONG JUMPS AND FAR RECORDS IN A VIRTUALIZED LIST (field reports from Bram Studio and the Cognitive
+// Tours viewer, judell/declarelang ace1bf5b and 3d8cf5b8): a long jump down a list whose rows
+// replicate their children, a scroll to the end and back, and a Table's showRow of a far record —
+// the list's scrollRowIntoView, which takes its place from the window's ledger, built or not. The
+// first fill's own case is virtual-recycle-browser's.
 // virtual-recycle-browser — a virtualized list whose rows replicate their own
 // children survives a long scroll jump, in Chrome through declare-verify.
 //
 // A jump far down a virtualized Table takes many rows down and builds as many
-// new ones in one settle. A row's rules are shared through plans (runtime
-// engine/plans.ts): the first row leads, the rest follow its value. A leader
-// taken down hands its plan on only once the settle is over, so a row built
-// later in the same settle used to find the plan with no leader, follow it,
-// and read a view already gone ("Cannot read properties of undefined (reading
-// 'slots')", at values.ts cellOf). Asking a plan in that state now hands it
-// on at once, to a row already built.
+// new ones in one settle: each row built there shows its own record's values.
 //
 // The second case is a row that derives its children (a Dataset of its own,
-// replicated by classFor): a recycled row's chips get a new `turnI`, the
-// leading chip lands it, and the chips are then built again, the leader taken
-// down after its new followers. The end-of-settle check of what the leader
-// landed used to copy it from the view already gone; a plan whose leader went
-// is now left to its hand-on.
+// replicated by classFor): a recycled row's chips get a new `turnI` and are
+// built again in the same settle, each chip laid out in its own place.
 //
 // The last two are Table.showRow on a virtualized table, which asks the
 // window (View._revealIndex) for the record's place: a far record from the end
@@ -23,6 +19,14 @@
 // and land short), and a record whose row the window kept while the list
 // scrolled far from it (it used to ask that row to reveal itself, which a row
 // held off screen does not).
+//
+// The last case is the window's first fill: a list of tall rows arriving
+// builds about the rows it shows, not the screens of rows its first guess at
+// a row's height (24 px) put in view.
+//
+// And a far showRow's rows lay their chips out: a layout's give-back (what
+// it placed and no longer places goes back to the child's own value) used to
+// reach a chip in another row that was given a discarded chip's handle.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -31,7 +35,7 @@ import { fileURLToPath } from "node:url";
 import { test, summarize, tempDir } from "./harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DIR = tempDir("declare-virtual-recycle-");
+const DIR = tempDir("declare-virtual-jump-");
 
 /** verify `source` with the assert `script` and answer what it printed. */
 function verify(name, source, script) {
@@ -177,4 +181,70 @@ await test("showRow on a virtualized table brings back a record whose row the wi
   assert.match(out, /R5 ✓/, out);
 });
 
-summarize("virtual-recycle-browser");
+await test("rows landed by a far showRow lay their chips out: no two chips of a row share a place", () => {
+  // (a chip taken down hands its handle to a chip built in another row; the place its old row's
+  // layout gave it used to be given back to the new chip, at the row's origin)
+  const out = verify("stale-flow", `schema W [ id: number, w: string ]
+schema T [ i: number, wl[]: W ]
+schema RowItem [ id: number, w: string ]
+schema RowItems [ items[]: RowItem ]
+class Chip extends Control [ height = 22, padding = [0, 1, 0, 1], TextLabel [ fontSize = 14, text = :w ] ]
+class Row extends TableRow [ width = 100%, padding = [0, 0, 16, 0],
+    words: W[] = { :wl ?? [] },
+    items: Dataset [ schema = RowItems, contents = { app.rowItems(classroot.words) } ],
+    layout: SimpleLayout [ axis = x, spacing = 16, align = start ],
+    Text [ width = 70, text = { "" + (:i ?? -1) } ],
+    flow: View [ flexes = true, datapath = { classroot.items.value }, layout: WrappingLayout [ spacing = 4, rowSpacing = 4 ],
+        Chip [ datapath = :items[] ] ] ]
+App [ width = 1000, height = 600,
+    d: Dataset [ schema = [ turns[]: T ], contents = { app.make() } ],
+    rowItems(wl: any[]) -> object { return { items: wl.map((x) => ({ id: x.id, w: x.w })) } },
+    make() -> object {
+        const turns = []
+        let id = 1
+        for (let i = 0; i < 160; i++) { const wl = []; const n = 1 + (i * 37) % 90; for (let k = 0; k < n; k++) wl.push({ id: id++, w: "word" + k }); turns.push({ i: i, wl: wl }) }
+        return { turns: turns }
+        },
+    list: Table [ width = 100%, flexes = true, selects = "none", accessibilityLabel = "Turns", datapath = { app.d.value },
+        Row [ datapath = :turns[], identityKey = :i, virtualize = true ] ],
+    layout: SimpleLayout [ axis = y ] ]`, `const stacked = (page) => page.evaluate(() => {
+  const bad = [];
+  for (const r of window.__declare.find("app.list").childViews) {
+    if (!r.visible) continue;
+    const kids = r.flow.childViews;
+    const at = new Set(kids.map((c) => Math.round(c.x) + "," + Math.round(c.y)));
+    if (at.size < kids.length) bad.push((r.words[0]?.id ?? "?") + ": " + at.size + " places for " + kids.length + " chips");
+  }
+  return bad;
+});
+export default async ({ drive, page }) => {
+  await drive.settleData();
+  await drive.call("app.list", "showRow", 150); await drive.settleMotion();
+  let bad = await stacked(page);
+  if (bad.length > 0) throw new Error("after showRow(150), chips share places in rows " + bad.join("; "));
+  for (let i = 0; i < 40 && (await drive.read("app.list.firstVisibleRow")) > 0; i++) await drive.wheel("app.list", -1600);
+  await drive.call("app.list", "showRow", 140); await drive.settleMotion();
+  bad = await stacked(page);
+  if (bad.length > 0) throw new Error("after wheeling back and showRow(140), chips share places in rows " + bad.join("; "));
+};`);
+  assert.match(out, /R5 ✓/, out);
+});
+
+await test("a list built in full brings a record into view by index and by item", () => {
+  const out = verify("full-list", `App [ width = 400, height = 300,
+    d: Dataset { { "rows": [ ${Array.from({ length: 40 }, (_, i) => `{ "n": "r${i}" }`).join(", ")} ] } },
+    col: View [ datapath = { app.d.value }, width = 300, height = 200, scrolls = y, layout: SimpleLayout [ axis = y ],
+        View [ datapath = :rows[], width = 280, height = 30, Text [ text = :n ] ] ],
+    toRow(i: number) { app.col.scrollRowIntoView(i) },
+    toItem(i: number) { app.col.scrollItemIntoView(app.d.value.rows[i], "start") } ]`, `export default async ({ drive }) => {
+  await drive.call("app", "toRow", 30); await drive.settleMotion();
+  let first = await drive.read("app.col.firstVisibleRow"), last = await drive.read("app.col.lastVisibleRow");
+  if (!(first <= 30 && last >= 30)) throw new Error("scrollRowIntoView(30) shows rows " + first + "–" + last);
+  await drive.call("app", "toItem", 5); await drive.settleMotion();
+  first = await drive.read("app.col.firstVisibleRow");
+  if (first !== 5) throw new Error("scrollItemIntoView(rows[5], start) puts row " + first + " at the top");
+};`);
+  assert.ok(/R5 ✓/.test(out), out);
+});
+
+summarize("virtual-jump-browser");

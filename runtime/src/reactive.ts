@@ -77,6 +77,11 @@ export function touchCell(cell: number): void {
   // 750 in a weather-city window). A rule that subscribes later reads the
   // stored value when it runs. Inside a settle the ring is drained anyway.
   if (!inSettle && !SETTLE_EMPTY && !K!.listened(cell)) return;
+  // THE WRITER, AS IT WRITES: a cell a rule's run writes (a value it lands off the table, the data it
+  // fills, a view's place it gives) has that rule as its writer when nothing has named one, so the
+  // settle's pull runs that rule before any reader of the cell. Found at the write — no kind of cell
+  // is left to be named by hand (kernel.c pull_owner)
+  if (ACTIVE[0] >= 0 && inSettle && K!.owner(cell) < 0 && K!.writer(cell) < 0) K!.setWriter(cell, ACTIVE[0]);
   if (ringCount[0] >= ringCap) K!.flush();
   ring[ringCount[0]++] = cell;
   if (!inSettle) schedule();
@@ -333,14 +338,15 @@ const HOST: KernelHost = {
       // an engine rule's body that throws is contained as a constraint's is (below): named, it keeps
       // its last value, the settle goes on, and settle() throws the first error once it has finished
       // — an exception left to unwind through the kernel would leave it mid-settle
-      try { return profileHook !== null && engineRuleOf !== null ? profiledEngineBody(rule) : engineBody(rule); }
+      try { const v = profileHook !== null && engineRuleOf !== null ? profiledEngineBody(rule) : engineBody(rule); if (FAILED.size > 0) FAILED.delete(rule); return v; }
       catch (e) {
         if (outer.length > 0) { if (pendingError === null) pendingError = e; }
         else {
           const label = engineRuleLabel?.(rule) ?? `rule ${rule}`;
-          console.error(`[Declare] ${label} threw: ${(e as Error)?.message ?? e}`, e);
-          noteFailure("rule", label, String((e as Error)?.message ?? e));
-          if (settleError === null) settleError = e;
+          FAILED.set(rule, { e, report: () => {
+            console.error(`[Declare] ${label} threw: ${(e as Error)?.message ?? e}`, e);
+            noteFailure("rule", label, String((e as Error)?.message ?? e));
+          } });
         }
         const cell = engineRuleCell?.(rule) ?? -1;
         return cell >= 0 ? table[cell] : 0;
@@ -356,7 +362,7 @@ const HOST: KernelHost = {
       // kernel landed taking its subtree away): a disposed rule does not run
       if (RULES[rule] !== c) return 0;
     }
-    try { return c.runBody(); }
+    try { const v = c.runBody(); if (FAILED.size > 0) FAILED.delete(rule); return v; }
     catch (e) {
       // A body threw. NESTED (entered through a JS run() — a replicator
       // constructing a row inside its own apply): hand the error to that JS
@@ -376,10 +382,11 @@ const HOST: KernelHost = {
       else {
         const p = c.sourcePos;
         const where = p === null ? "" : ` (${p.file !== undefined ? `${p.file}, ` : ""}line ${p.line}, col ${p.col})`;
-        console.error(`[Declare] ${c.label}${where} threw: ${(e as Error)?.message ?? e}`, e);
-        noteFailure("rule", c.label + where, String((e as Error)?.message ?? e));
-        placeError(e, c.label);
-        if (settleError === null) settleError = e;
+        FAILED.set(rule, { e, report: () => {
+          console.error(`[Declare] ${c.label}${where} threw: ${(e as Error)?.message ?? e}`, e);
+          noteFailure("rule", c.label + where, String((e as Error)?.message ?? e));
+          placeError(e, c.label);
+        } });
       }
       // a kernel-landed rule's cell keeps its value: the kernel lands what we return
       return c.landedCell >= 0 ? table[c.landedCell] : 0;
@@ -765,6 +772,21 @@ function bindKernel(k: Kernel): void {
   // returns — so the next line of whatever was running reads live memory again.
   // (A stale view is not silent: a detached typed array throws on access.)
   k.onGrow(() => bindKernel(k));
+  freshCells(k);
+}
+
+/** A kernel cell is reused once freed, along many paths; whatever the engine recorded of its last
+ *  owner (store.ts: which view, which attribute) goes as the cell is freed, so a cell given out again
+ *  is never taken for a view it no longer belongs to. */
+let CELL_FRESH: ((cell: number) => void) | null = null;
+export function provideCellFresh(f: (cell: number) => void): void { CELL_FRESH = f; }
+const FRESHENED = new WeakSet<object>();
+function freshCells(k: Kernel): void {
+  if (FRESHENED.has(k)) return;
+  FRESHENED.add(k);
+  // (at its free, which is rarer than a cell's making: a list's rows make many and free few)
+  const free = k.freeCell.bind(k);
+  k.freeCell = (cell) => { if (CELL_FRESH !== null) CELL_FRESH(cell); free(cell); };
 }
 
 export function kernelLoaded(): boolean { return K !== null; }
@@ -870,8 +892,7 @@ export function readsCellDuring<T>(cell: number, fn: () => T): { value: T; hit: 
  *  lives (a view field); a Cell exists only once something tracked a read of
  *  the slot — pay-per-use by construction — and its kernel id only once it is
  *  tracked or changed. */
-/** Where an owned Cell's kernel cell is recorded as its view's (the engine's cell owners: a row's
- *  rule that read it is that row's own — plans.ts variesByRow). */
+/** Where an owned Cell's kernel cell is recorded as its view's (the engine's cell owners: store.ts). */
 let CELL_OWNER: ((cell: number, h: number) => void) | null = null;
 export function provideCellOwner(f: (cell: number, h: number) => void): void { CELL_OWNER = f; }
 
@@ -1513,6 +1534,13 @@ export function settle(): void {
   }
   if (traceHook !== null) traceHook.after(r);
   if (profileHook !== null) profileHook.after(r);
+  // A RULE'S ERROR IS ITS LAST RUN'S: one that threw and then ran clean in the same settle (a loop's
+  // pass on a value about to move) has no error at rest. What still threw is named now, in the order
+  // the rules first failed, and the first is the settle's.
+  if (FAILED.size > 0) {
+    for (const f of FAILED.values()) { f.report(); if (settleError === null) settleError = f.e; }
+    FAILED.clear();
+  }
   if (r < 0 || pendingError !== null) {
     const e = pendingError ?? new DeclareError(`kernel: settle failed (${r})`);
     pendingError = null; settleError = null;
@@ -1533,6 +1561,8 @@ export function settle(): void {
   }
   if (contained !== null) { CONTAINED = contained; throw contained; }
 }
+/** The rules whose last run in this settle threw: reported as it ends (a later clean run takes a rule off). */
+const FAILED = new Map<number, { e: unknown; report: () => void }>();
 /** The error a settle threw last for a rule it contained (already named and reported). */
 let CONTAINED: unknown = null;
 /** Was `e` a rule's error the settle contained — reported already, the settle complete? A host's

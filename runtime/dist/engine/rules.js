@@ -23,15 +23,15 @@ import { KERNEL_STATE } from "../kernel-loader.js";
 import { toColor } from "../value.js";
 import { coerceData } from "../data.js";
 import { forgetHolds } from "./holds.js";
-import { addEngineRule, runEngineRule, containRuleError, disposeEngineRule, landNull, setEngineBody, setEngineCycle, afterSettle, kernel, setEngineRuleNaming, touchCell, writesSoFar, settlePending, isSettling, isTracking } from "../reactive.js";
+import { addEngineRule, runEngineRule, containRuleError, disposeEngineRule, landNull, setEngineBody, setEngineCycle, afterSettle, kernel, setEngineRuleNaming, touchCell, writesSoFar, settlePending, isSettling, isTracking, untracked } from "../reactive.js";
 import { labelOf } from "./facts.js";
-import { tmplOf, parentOf, cellHandle, cellAttr, onForget } from "./store.js";
-import { cellOf, read, value, write, landOwn, ownerOfCell, attrOfCell, NOT_PULLED, PULL, FORMULA, providePull, landedBeforeShown, readAfterWrites } from "./values.js";
-import { callBody, callBodyIn, usesIdentity } from "./objects.js";
+import { tmplOf, parentOf, cellHandle, cellAttr, onForget, provideCellWriter } from "./store.js";
+import { cellOf, read, value, write, landOwn, ownerOfCell, attrOfCell, NOT_PULLED, PULL, FORMULA, providePull, provideSideWriter, sideWriterIs, landedBeforeShown, readAfterWrites } from "./values.js";
+import { callBody, callBodyIn } from "./objects.js";
 import { readData, readPlan } from "./data.js";
-import { inARow, planFor, follow, lead, landedRule, leaderGone, planOfRule, providePlanAccess, rowWrote, wroteByScript, sharedRuleOf } from "./plans.js";
+import { wroteByScript } from "./wrote.js";
 import { contentBox, footprintOf } from "../classes/view.js";
-import { slotTaker, slotTaken } from "./place-pass.js";
+import { slotTaker, slotTaken, holdIfTaken } from "./place-pass.js";
 import { METHOD_DEPTH, outsideMethods } from "./data.js";
 const RULE_H = [];
 const RULE_SPEC = [];
@@ -55,6 +55,10 @@ function specRule(h, spec) {
     RULE_SPEC[id] = spec;
     YIELDS[id] = yielding;
     owns(h, id);
+    // (a value held outside the table — an array, a string, a record — is watched by a cell of its own,
+    // which this rule writes: values.ts sideCell)
+    if (cell < 0)
+        sideWriterIs(h, spec.attr, id);
     // (one its store holds — a dataset's `contents`: a read after a write lands it first, pull)
     if (tmplOf[h].cls.attrs[spec.attr]?.set !== undefined)
         HELD_RULES.add(id);
@@ -103,6 +107,10 @@ export function runDueOf(h) {
 /** A program's formula, run for the first time as its view is built (not inside a settle): a throw
  *  is contained as a settle contains it — the attribute keeps its value, the build goes on. */
 function firstRun(id) {
+    // (a rule held meanwhile — a measure whose slot a layout took while the view waited to be shown —
+    // does not run: it gives way, and runs when it is let go, against current values: holds.ts)
+    if ((kernel().stateOf(id) & KERNEL_STATE.SUSPENDED) !== 0)
+        return;
     try {
         runEngineRule(id);
     }
@@ -110,42 +118,19 @@ function firstRun(id) {
         containRuleError(id, e);
     }
 }
-/** Bind `t`'s rule specs on `h` (not run: bindAll runs them). In a list's row, a rule its plan
- *  shares (plans.ts) is not bound: the row follows the leader's. Returns the rules bound. */
+/** Bind `t`'s rule specs on `h` (not run: bindAll runs them), each as a rule of `h`'s own. */
 function bindRules(h, out) {
     const specs = tmplOf[h].rules;
-    if (specs.length === 0)
-        return;
-    const row = inARow(h);
-    const attrs = tmplOf[h].cls.attrs;
-    specs.forEach((spec, i) => {
+    for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i];
         // (a formula reading what the view holds, on a view that waits to build it: bound once it is
         // built — bindHeldRules — and until then the attribute keeps its default)
         if (spec.readsContents === true && WAITS?.(h) === true) {
             (HELD_SPECS[h] ??= []).push(spec);
-            return;
+            continue;
         }
-        // (an attribute held elsewhere — a Dataset's `contents`, loaded into its store by `set` — is each
-        // row's own: shared, every row's dataset would hold the one answer, and a copy would skip the load)
-        // (…and a rule that uses its view as a value — `chosen == this` — answers each row differently
-        // though every cell it reads is the same: each row's own)
-        if (!row || attrs[spec.attr]?.set !== undefined || ("fn" in spec && usesIdentity(spec.fn))) {
-            out.push(specRule(h, spec));
-            return;
-        }
-        const key = "r" + i, p = planFor(h, key);
-        // (a row the plan already counts its own — bound its own rule, or holds a value of its own —
-        // neither follows it nor binds again)
-        if (p !== null && p.state === "shared") {
-            if (!p.own.has(h))
-                follow(h, p);
-            return;
-        }
-        const id = specRule(h, spec);
-        out.push(id);
-        if (p === null)
-            lead(h, key, id, spec.attr, (f) => { const r = specRule(f, spec); firstRun(r); return r; });
-    });
+        out.push(specRule(h, spec));
+    }
 }
 /** A view that waits to be built (build.ts): its formulas that read what it holds are held till then. */
 // eslint-disable-next-line no-var
@@ -215,29 +200,16 @@ export function addClassRule(h, attr, compute, yielding = true) {
     if (ca === undefined)
         CLASS_RULE_ATTRS.set(t, (ca = new Set()));
     ca.add(attr);
-    const make = (x) => {
-        const id = addEngineRule(cellOf(x, attr), yielding);
-        RULE_H[id] = x;
-        COMPUTED[id] = compute;
-        COMPUTED_ATTR[id] = attr;
-        YIELDS[id] = yielding;
-        OVERRIDE_BODY[id] = undefined;
-        owns(x, id);
+    const id = addEngineRule(cellOf(h, attr), yielding);
+    RULE_H[id] = h;
+    COMPUTED[id] = compute;
+    COMPUTED_ATTR[id] = attr;
+    YIELDS[id] = yielding;
+    OVERRIDE_BODY[id] = undefined;
+    owns(h, id);
+    // (a layout that took the slot before this measure was made keeps it: holdIfTaken)
+    if (!holdIfTaken(h, attr, id))
         runEngineRule(id);
-        return id;
-    };
-    // (in a list's row, as its plan says: plans.ts)
-    if (!inARow(h))
-        return make(h);
-    const key = "c:" + attr, p = planFor(h, key);
-    if (p !== null && p.state === "shared") {
-        if (!p.own.has(h))
-            follow(h, p);
-        return -1;
-    }
-    const id = make(h);
-    if (p === null)
-        lead(h, key, id, attr, make);
     return id;
 }
 const COMPUTED = [];
@@ -292,6 +264,23 @@ export function ruleComputing(h, attr) {
     }
     return -1;
 }
+/** EVERYTHING KEPT BY A RULE'S ID GOES WITH THE RULE — here, the one place a rule ends: the kernel
+ *  hands its id to the next rule made, and a table that still named it would then name that one (a
+ *  held value's id left in HELD_RULES ran an unrelated rule on a handler's read). */
+function forgetRule(id) {
+    forgetHolds(id);
+    disposeEngineRule(id);
+    RULE_SPEC[id] = undefined;
+    INTERNAL[id] = undefined;
+    INTERNAL_WHAT[id] = undefined;
+    NAMED[id] = undefined;
+    COMPUTED[id] = undefined;
+    OVERRIDE_BODY[id] = undefined;
+    if (HELD_RULES.size > 0)
+        HELD_RULES.delete(id);
+    if (LIVE_RULE !== undefined && LIVE_RULE.size > 0)
+        LIVE_RULE.delete(id);
+}
 /** Retire one rule of its instance's: disposed, and out of the instance's list (the kernel may hand
  *  its id to another rule). */
 export function retireRule(id) {
@@ -304,17 +293,7 @@ export function retireRule(id) {
             FIRST_RULE[h] = NEXT_RULE[x];
         else
             NEXT_RULE[prev] = NEXT_RULE[x];
-        leaderGone(id);
-        forgetHolds(id);
-        disposeEngineRule(id);
-        RULE_SPEC[id] = undefined;
-        INTERNAL[id] = undefined;
-        INTERNAL_WHAT[id] = undefined;
-        NAMED[id] = undefined;
-        COMPUTED[id] = undefined;
-        OVERRIDE_BODY[id] = undefined;
-        if (LIVE_RULE !== undefined && LIVE_RULE.size > 0)
-            LIVE_RULE.delete(id);
+        forgetRule(id);
         return;
     }
 }
@@ -328,19 +307,8 @@ export function dropRules(h) {
             if (FIRST_DUE[id] === true)
                 undue(h, id);
     }
-    for (let id = first; id >= 0; id = NEXT_RULE[id]) {
-        leaderGone(id);
-        forgetHolds(id);
-        disposeEngineRule(id);
-        RULE_SPEC[id] = undefined;
-        INTERNAL[id] = undefined;
-        INTERNAL_WHAT[id] = undefined;
-        NAMED[id] = undefined;
-        COMPUTED[id] = undefined;
-        OVERRIDE_BODY[id] = undefined;
-        if (LIVE_RULE !== undefined && LIVE_RULE.size > 0)
-            LIVE_RULE.delete(id);
-    }
+    for (let id = first; id >= 0; id = NEXT_RULE[id])
+        forgetRule(id);
     FIRST_RULE[h] = -1;
 }
 /** A view's own size rule, read as it runs: did it read the view's content size (contentWidth /
@@ -494,10 +462,6 @@ function runRuleOnce(id) {
         }
         n = land(h, spec.attr, v);
     }
-    // a rule its list's rows share: they take what it computed (the kernel stores the leader's after
-    // this returns, so its followers are given the number itself)
-    if (planOfRule(id) !== undefined)
-        landedRule(id, n);
     return n;
 }
 setEngineBody(runRule);
@@ -553,10 +517,12 @@ function writerOf(cell) {
         h = cellHandle(cell);
         attr = cellAttr(cell);
     }
+    // (a cell written for a rule that does not own it — a provision, a derived dataset's data — names
+    // its writer in the kernel)
     if (h < 0 || attr === undefined)
-        return -1;
+        return kernel().writer(cell);
     const own = ruleComputing(h, attr);
-    return own >= 0 ? own : slotTaker(h, attr)?.rule ?? -1;
+    return own >= 0 ? own : slotTaker(h, attr)?.rule ?? kernel().writer(cell);
 }
 setEngineCycle((rule) => {
     // THE LOOP: the rules that kept running feed one another — a walk from the rule through what each
@@ -633,7 +599,11 @@ setEngineCycle((rule) => {
     const h = RULE_H[rule];
     return { label: h !== undefined && tmplOf[h] !== undefined ? `${classLabel(rule)} (at ${labelOf(h)})` : ruleLabel(rule), loop };
 });
-providePlanAccess(ownerOfCell, cellOf, landSide, value);
+// (a derived dataset's data is written as its `contents` rule lands: that rule is the data cells'
+// writer, so a settle runs it before a reader of them — never a reader on half the change)
+provideSideWriter((h, name) => ruleComputing(h, name));
+provideCellWriter((cell, h) => { const r = ruleComputing(h, "contents"); if (r >= 0)
+    kernel().setWriter(cell, r); });
 function compute(h, spec) {
     switch (spec.kind) {
         case "body":
@@ -724,14 +694,17 @@ function land(h, attr, v) {
     landSide(h, attr, v);
     return 0;
 }
-/** A side value landed (a rule's, or a row plan's copy of its leader's): stored, what it decides
+/** A side value landed by a rule: stored, what it decides
  *  with it set (a padding's totals), its readers woken, its host write queued. */
 export function landSide(h, attr, v) {
     const spec = tmplOf[h].cls.attrs[attr];
     // (a colour a rule gives as text — `fill = { :tone }` over "#0A84FF" — is a colour, as a write's is)
     if (typeof v === "string" && (spec?.color === true || BUILTIN_COLOR_ATTRS.has(attr)))
         v = toColor(v, () => `${tmplOf[h].cls.name}.${attr}`);
-    const was = value(h, attr);
+    // (what it holds now, for the comparison: as stored — no rule's read, so untracked (an attribute
+    // worked out from others, `centerY`, would subscribe whatever rule is running to them), and not
+    // brought current first, as a handler's read is (that runs rules, which land, which compare…)
+    const was = untracked(() => value(h, attr, false));
     if (spec?.equal !== undefined ? spec.equal(was, v) : was === v)
         return;
     landOwn(h, attr, v);
@@ -739,12 +712,11 @@ export function landSide(h, attr, v) {
         for (const [n, w] of Object.entries(spec.alsoSets(v)))
             write(h, n, w);
     putLater(h, attr);
-    rowWrote(h, attr); // (in a row, its own value: a shared rule that read it leaves this row)
 }
 const DUE = new Map();
 let flushArmed = false;
-/** `h`'s `attr` changed outside the kernel's landing (a side value; a row plan's copy into a
- *  follower's cell): its host write at the settle's close. */
+/** `h`'s `attr` changed outside the kernel's landing (a side value): its host write at the settle's
+ *  close. */
 export function putLater(h, attr) {
     let s = DUE.get(h);
     if (s === undefined)
@@ -878,16 +850,7 @@ function driverOf(h, attr) {
                 : { kind: "align", attr: o.attr, align: o.align, yielding: false, pos: o.pos } };
     }
     const id = ruleComputing(h, attr);
-    if (id >= 0)
-        return behind(id) ? programDriver(id) : null;
-    // a row that takes its value from its list's shared rule: the formula, run for this row
-    if (inARow(h) && !wroteByScript(h, attr)) {
-        const shared = sharedRuleOf(h, attr);
-        const spec = shared >= 0 ? RULE_SPEC[shared] : undefined;
-        if (spec !== undefined && behind(shared))
-            return { kind: "spec", spec };
-    }
-    return null;
+    return id >= 0 && behind(id) ? programDriver(id) : null;
 }
 /** A value as the read of a stored one gives it (rules.ts land, values.ts value). */
 function asRead(h, attr, v) {

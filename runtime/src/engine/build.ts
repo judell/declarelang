@@ -19,10 +19,11 @@
 //   MEMBERS[h]   its members that are not views (a Dataset, a layout, a Spring), in order
 //   VIEW_ID[h]   its id in the kernel's view table (kernel_view_add), for a view
 
-import { markGeometry } from "../interaction.js";
+import { SLOW, HEADLESS_AS_PAGE } from "./slow.js";
+import { markReach, markAllReach } from "./reach.js";
 import { kernel, table, nulls, profileHook, type ProfileHook } from "../reactive.js";
 import { takeHandle, releaseHandle, tmplOf, parentOf, croot, kids, base, side, named, ownNamed, ownKids, alive, forgetEverywhere, onForget, type Handle, GOING, VIEW_ID, EARLY } from "./store.js";
-import { takeBlock, freeBlock, forgetValues, value, placeExtension, freeExtension, BUILDING } from "./values.js";
+import { takeBlock, freeBlock, forgetValues, value, placeExtension, freeExtension, BUILDING, FORMULA, PULL } from "./values.js";
 import { bindAll, dropRules, addInternalRule, CLASS_RULE_ATTRS, bindHeldRules, provideWaits, runDueOf, freshenForRead } from "./rules.js";
 import { forgetObject, callBody, callHandler, objectOf, fireHandler, provideMembersOf, provideBuildOnCall, nameMoved } from "./objects.js";
 import { showRecord, forgetRecord, readDataRaw, readPlanRaw, anchoring } from "./data.js";
@@ -33,7 +34,6 @@ import { takesPointerNow, sinkOf, wantsOf, scrollsAxis, claimsPlatform } from ".
 import { forgetExtent } from "./extent.js";
 import { forgetLayout } from "./layout.js";
 import { forgetReport } from "./stack-pass.js";
-import { noteMade } from "./plans.js";
 import { leaving, goLive } from "./facts.js";
 import type { ChildSpec, Template } from "./template.js";
 
@@ -105,18 +105,20 @@ function goLiveMade(h: Handle, made: Handle[], held: Handle | null, quietInit: b
   // rows, made as it started, had theirs as they were built) — unless its record's membership has
   // heard it already (`quietInit`: a windowed row built again for a record it once showed)
   const mine = new Set(made);
+  // (a child's `onInit` may take down what holds it — its parent, the view being built: what is gone
+  // by the time its turn comes does not go live, and the lists are walked as they were)
   const init = (x: Handle): void => {
-    if (!mine.has(x)) return;
+    if (!mine.has(x) || !alive(x)) return;
     // (a waiting view goes live when it is built, after what it holds)
     if (WAITING[x] !== undefined) return;
-    for (const k of kids[x]) if (k >= 0) init(k);
-    for (const m of MEMBERS[x] ?? []) init(m);
-    goLive(x, quietInit);
+    for (const k of [...kids[x]]) if (k >= 0) init(k);
+    for (const m of [...(MEMBERS[x] ?? [])]) init(m);
+    if (alive(x)) goLive(x, quietInit);
   };
   if (held === null) { init(h); return; }
-  for (const k of kids[h]) if (k >= 0) init(k);
-  for (const m of MEMBERS[h] ?? []) init(m);
-  goLive(h, quietInit);
+  for (const k of [...kids[h]]) if (k >= 0) init(k);
+  for (const m of [...(MEMBERS[h] ?? [])]) init(m);
+  if (alive(h)) goLive(h, quietInit);
 }
 
 interface ListDue { h: Handle; i: number; spec: ChildSpec; classroot: Handle }
@@ -132,7 +134,6 @@ function make(t: Template, parent: Handle, classroot: Handle, made: Handle[], li
   if (n > 0) { table.set(t.init, at); nulls.set(t.initNulls, at); }
   placeExtension(h, t);
   if (t.cls.family === "view") VIEW_ID[h] = kernel().viewAdd(at, parent >= 0 && VIEW_ID[parent] !== undefined ? VIEW_ID[parent] : -1);
-  noteMade(h);
   made.push(h);
   // its record: a path below its parent's, or a body's answer (a rule of its own, bound with the rest)
   // its record, where its template names a path below its parent's (a body's: a rule, at build)
@@ -140,7 +141,7 @@ function make(t: Template, parent: Handle, classroot: Handle, made: Handle[], li
   if (dp !== null && "path" in dp) showRecord(h, pathRecord(parent >= 0 ? parent : h, dp));
   if (t.cls.make !== null) t.cls.make(h, t);
   // (`buildWhenShown`: what it holds — layout, members, children — is made when it is first shown)
-  if (RD !== null && RD.headless !== true && waitsToBuild(t)) {
+  if (RD !== null && (RD.headless !== true || HEADLESS_AS_PAGE) && waitsToBuild(t)) {
     WAITING[h] = classroot; waitingNow++;
     // (its States that only set its own attributes are made now: the view is what they say while it
     // waits — a read of its own attribute from outside answers as the State has it)
@@ -206,7 +207,7 @@ function waitsToBuild(t: Template): boolean {
     // (a State that overrides the view's own attributes makes the view what it says while it waits —
     // `visible` included — and a State is a member, built with what the view holds: such a view does
     // not wait, or a read of its own attribute from outside would answer as if the State were off)
-    v = w && t.cls.family === "view" && t.cls.name !== "App"
+    v = w && !SLOW.has("wait") && t.cls.family === "view" && t.cls.name !== "App"
       && !t.members.some((m) => m.family === "state" && m.t.overrides.length > 0 && !earlyState(m));
     WAITS.set(t, v);
   }
@@ -228,13 +229,18 @@ export function buildWaiting(h: Handle): boolean {
   // here, which a method call reaches from inside a rule that is running)
   const p = profileHook, t0 = p === null ? 0 : performance.now();
   if (p !== null) p.begin();
+  // (the building is the engine's, not the formula's that asked: a formula calling a method of a view
+  // that waits builds it, and what that view's parts do as they come up — an onInit making an icon —
+  // is theirs, as it would be at any other build, not a change the formula made)
+  const f = FORMULA.depth, pd = PULL.depth;
+  FORMULA.depth = 0; PULL.depth = 0;
   try {
     const made: Handle[] = [], lists: ListDue[] = [];
     WAITED_FILL = h;
     try { fill(h, tmplOf[h]!, classroot, made, lists); } finally { WAITED_FILL = -1; }
     fillWaited(h);
     settleMade(h, made, lists, h, p, false);
-  } finally { if (p !== null) p.spent("build", tmplOf[h]!.tag, performance.now() - t0); }
+  } finally { FORMULA.depth = f; PULL.depth = pd; if (p !== null) p.spent("build", tmplOf[h]!.tag, performance.now() - t0); }
   return true;
 }
 
@@ -358,7 +364,7 @@ export function realize(h: Handle, host: HTMLElement | null, before: Handle | nu
   };
   show(h, parentOf[h] >= 0 && RD.has(parentOf[h]) ? parentOf[h] : -1, before);
   // (a child list changed: what the parent holds — its reach, and its ancestors' — is stale)
-  markGeometry(parentOf[h] >= 0 ? objectOf(parentOf[h]) as never : undefined);
+  if (parentOf[h] >= 0) markReach(parentOf[h]); else markAllReach();
   if (parentOf[h] < 0 && host !== null) RD.attachRoot(host, h);
 }
 
@@ -403,7 +409,7 @@ export function realizeWaiting(h: Handle, evenHidden = false): void {
  *  window (`evicted`: its record is still in the list, and a row will show it again). */
 export function discard(h: Handle, alone = true, evicted = false): void {
   if (!alive(h)) return;
-  markGeometry(parentOf[h] >= 0 ? objectOf(parentOf[h]) as never : undefined);
+  if (parentOf[h] >= 0) markReach(parentOf[h]); else markAllReach();
   if (!evicted) retire(h);
   if (!alive(h)) return;
   leaving(h);
@@ -458,7 +464,14 @@ function takeDown(h: Handle): void {
   forgetReport(h);
   forgetEverywhere(h);
   const p = parentOf[h];
-  if (p >= 0 && alive(p)) { const ks = kids[p], i = ks.indexOf(h); if (i >= 0) ks.splice(i, 1); }
+  if (p >= 0 && alive(p)) {
+    // (out of its parent's children: at either end without moving the rest — a list let go row by
+    // row, from the front or the back, costs each row one step, not a pass over those that remain)
+    const ks = kids[p];
+    if (ks.length > 0 && ks[0] === h) ks.shift();
+    else if (ks.length > 0 && ks[ks.length - 1] === h) ks.pop();
+    else { const i = ks.indexOf(h); if (i >= 0) ks.splice(i, 1); }
+  }
   freeExtension(h);
   freeBlock(base[h], tmplOf[h]!.slots.names.length);
   // (its object once more, last: a forget hook above may have asked for it — a stale object would

@@ -127,6 +127,7 @@ export declare function loadJsKernel(): Promise<void>;
  *  takes the WebAssembly path below. */
 export declare function kernelReady(caps?: KernelCaps): Promise<void>;
 export declare function kernelReadySync(caps?: KernelCaps): void;
+export declare function provideCellFresh(f: (cell: number) => void): void;
 export declare function kernelLoaded(): boolean;
 /** Tooling: the kernel's occupancy — cells and rules allocated (high-water,
  *  since freed ids are reused) and the live constraints by label. What a

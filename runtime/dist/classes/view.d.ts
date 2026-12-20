@@ -19,7 +19,6 @@ export declare function directsItself(h: Handle): boolean;
 /** A run's walk subscribes once to the script's direction writes. */
 export declare function trackDirections(): void;
 export declare const View: import("../engine/describe.js").ClassDesc;
-export declare function provideRevealIndex(f: (h: Handle, index: number, inset: number) => boolean): void;
 /** The template a class name builds in a running program (engine/boot.ts provides it: View is
  *  loaded before the boot that runs programs, and imports none of it). */
 declare let templateFor: ((tag: string, root: Handle) => Template) | null;

@@ -9,6 +9,7 @@
 // image or media, an island, a rich-text flow. A view with one adopts a DomSurface over its own
 // element (dom-backend.ts), which holds that feature's state; everything else about the view stays
 // as this renderer writes it.
+import { SLOW } from "./slow.js";
 import { allowedRef } from "../backend.js";
 import { EditBox } from "../editable-dom.js";
 import { replay, rasterPad, rasterTotalCap, RASTER_MAX_DIM } from "../draw.js";
@@ -571,8 +572,9 @@ function makeDomRenderer() {
             if (samePx(wasL, l) && samePx(wasT, t) && OBJ[h] === undefined)
                 return;
             // (a move: a box that moves every frame gets a layer while it moves; a clone's first place is
-            // its placing, not a move from its recipe's)
-            if (moved && (wasL !== "" || wasT !== "") && CLONED[h] === undefined)
+            // its placing, not a move from its recipe's, and so is any write before the view is in its
+            // parent — its x, then its y, as it is first shown)
+            if (moved && (wasL !== "" || wasT !== "") && CLONED[h] === undefined && !FRESH.has(h))
                 bare.moved(e);
             setStyle(h, e, "left", l);
             setStyle(h, e, "top", t);
@@ -659,6 +661,9 @@ function makeDomRenderer() {
         },
         has: (h) => get(h) !== undefined,
         keepRecipe(h, key) {
+            // (the shortcut off: every view makes its own elements — engine/slow.ts)
+            if (SLOW.has("recipe"))
+                return false;
             if (RECIPES.has(key))
                 return true;
             const e = el[h];

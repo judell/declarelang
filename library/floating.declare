@@ -64,6 +64,10 @@ The open blend, 0 closed and 1 open, sprung — what a subclass draws its motion
 ## host
 The view it paints in, chosen when it opens.
 
+## _built
+**Internal.** Whether its build has settled. Its opening motion aims for closed until then, so an
+overlay built as it is first shown slides in as it does every later time.
+
 ## _hostW
 **Internal.** The width of the layer it paints in: its window's, or the browser window's — not the
 App's, which on a page that scrolls is as tall as the page.
@@ -330,7 +334,11 @@ class Floating [
 
     // it animates in and out, and is torn down when the closing motion lands
 
-    _motion: Spring [ attribute = openT, to = { classroot.shown ? 1 : 0 }, stiffness = 520, damping = 40, epsilon = 0.01,
+    // (its target is closed until its build has settled: a spring starts where it is first going, and
+    // built as it opens — buildWhenShown — it would start open; held closed, it carries it in)
+
+    _built: boolean = false,
+    _motion: Spring [ attribute = openT, to = { classroot.shown && classroot._built ? 1 : 0 }, stiffness = 520, damping = 40, epsilon = 0.01,
         onStop() { if (!classroot.shown) classroot.present = false }
         ],
 
@@ -385,7 +393,7 @@ class Floating [
     _watch: Node [
         open: boolean = { classroot.shown },
         trackChanges = ["open"],
-        onInit() { if (open) afterSettle(() => classroot._sync()) },
+        onInit() { afterSettle(() => { classroot._built = true; if (open) classroot._sync() }) },
         onChange() { classroot._sync() }
         ],
 
@@ -465,7 +473,13 @@ class Floating [
         Keyboard.navClaim(this, false)
         },
 
-    isTop() -> boolean { return this._strata().top() == this },
+    // (a question: it looks for the layers and makes none — a formula may ask it, and a formula
+    // changes nothing; with no layers yet, nothing is open)
+
+    isTop() -> boolean {
+        for (const c of app.children) { if ((c as any)._isOverlayStrata === true) return (c as any).top() == this }
+        return false
+        },
 
     anchorBox(v: View?) -> object {
         if (v == null) return ({ x: 0, y: 0, w: 0, h: 0 })

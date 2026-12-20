@@ -19,7 +19,7 @@
 // Handles are reused: a discarded handle goes on a free list, and its tables are reset when it
 // is taken again. A table reader always checks `tmplOf[h] !== undefined` (alive) when a handle
 // may have outlived its view.
-import { provideCellOwner } from "../reactive.js";
+import { provideCellOwner, provideCellFresh } from "../reactive.js";
 export const tmplOf = [];
 export const parentOf = [];
 export const kids = [];
@@ -120,16 +120,29 @@ export function setSideValue(h, name, v) {
     (side[h] ??= {})[name] = v;
 }
 /** The handle each per-handle cell belongs to that is not in its block (a side value's watcher, its
- *  record cell, a provision, a pointer fact, its child list, its content size): what a row plan asks
- *  to tell a rule that read its own row from one that did not (plans.ts). Block cells answer by
- *  their block (values.ts ownerOfCell). */
+ *  record cell, a provision, a pointer fact, its child list, its content size): what names a cell
+ *  for a message or a tool, and finds the rule that computes a side value (rules.ts writerOf). Block
+ *  cells answer by their block (values.ts ownerOfCell). */
 const CELL_HANDLE = new Map();
 /** …and the attribute a side value's watcher watches (the others watch no attribute). */
 const CELL_ATTR = new Map();
-provideCellOwner((cell, h) => { if (tmplOf[h] !== undefined)
-    ownCell(cell, h); });
+provideCellOwner((cell, h) => { if (tmplOf[h] !== undefined) {
+    ownCell(cell, h);
+    CELL_WRITER?.(cell, h);
+} });
+/** rules.ts: a dataset's data cell is written by the dataset's `contents` rule, when it has one. */
+// eslint-disable-next-line no-var
+var CELL_WRITER;
+export function provideCellWriter(f) { CELL_WRITER = f; }
 export function ownCell(cell, h, attr) { CELL_HANDLE.set(cell, h); if (attr !== undefined)
-    CELL_ATTR.set(cell, attr); return cell; }
+    CELL_ATTR.set(cell, attr);
+else
+    CELL_ATTR.delete(cell); return cell; }
+// (a cell given out again starts with no owner: reactive.ts freshCells)
+provideCellFresh((cell) => { if (CELL_HANDLE.size > 0) {
+    CELL_HANDLE.delete(cell);
+    CELL_ATTR.delete(cell);
+} });
 export function disownCell(cell) { CELL_HANDLE.delete(cell); CELL_ATTR.delete(cell); }
 export function cellHandle(cell) { return CELL_HANDLE.get(cell) ?? -1; }
 export function cellAttr(cell) { return CELL_ATTR.get(cell); }

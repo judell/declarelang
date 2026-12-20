@@ -9,14 +9,14 @@ export declare function ownerOfCell(cell: number): Handle;
 /** What re-links a view whose extension moved: its parent's layout and extent (layout.ts, extent.ts;
  *  the list is store.ts's, which every module loads first). */
 export declare function onExtensionMoved(f: (h: Handle) => void): void;
+/** Does `h` share its template's extension (it holds the template's values there)? */
+export declare const sharesExtension: (h: Handle) => boolean;
 /** Give a new view of `t` its extension (build.ts make). */
 export declare function placeExtension(h: Handle, t: Template): void;
 /** `h` holds its own extension from now on (a view whose kernel visibility rule writes there). */
 export declare function ownExtensionNow(h: Handle): void;
 /** Give back `h`'s own extension (its discard). */
 export declare function freeExtension(h: Handle): void;
-/** The template and attribute a shared extension cell stands for. */
-export declare const sharedExtOf: (cell: number) => [Template, string] | undefined;
 /** The attribute `h`'s cell `c` holds: in its block, or its own extension. */
 export declare function attrOfCell(h: Handle, c: number): string | undefined;
 /** `h`'s cell for block attribute `name`, or -1 (not in its block: not a block attribute of its
@@ -46,6 +46,7 @@ export declare const readAfterWrites: () => boolean;
 export declare const FORMULA: {
     depth: number;
 };
+export declare function formulaRefuses(what: string): boolean;
 /** `h`'s value of `name`, without subscribing. */
 /** A reader for `name` on `t`'s instances when the table holds it — a slot of its block, or of a
  *  view's extension — made once per template: `read(h, name)` with the slot already found (an
@@ -59,12 +60,12 @@ export declare function settledValue(h: Handle, name: string): unknown;
 export declare function value(h: Handle, name: string, settleFirst?: boolean): unknown;
 /** `h`'s value of `name` as a number (`dflt` when it is not one). */
 export declare function num(h: Handle, name: string, dflt?: number): number;
-/** The names of the record slots any program declares (lower.ts): a read checks its spec only
- *  for these — most programs declare none, and a read is the hottest path there is. */
-export declare const RECORD_SLOTS: Set<string>;
 /** `h`'s value of `name`, subscribing the running rule to it. */
 export declare function read(h: Handle, name: string): unknown;
-export declare function provideGeometryMark(f: (v: null) => void): void;
+export declare function provideSideWriter(f: (h: Handle, name: string) => number): void;
+/** A rule now computes `h`'s side value `name`: its cell, if it has one yet, names it as its writer. */
+export declare function sideWriterIs(h: Handle, name: string, rule: number): void;
+export declare function provideGeometryMark(f: () => void): void;
 declare let WRITE_NOTER: ((h: Handle, name: string, from: unknown, to: unknown) => void) | null;
 export declare function setWriteNoter(f: typeof WRITE_NOTER): void;
 export declare function landOwn(h: Handle, name: string, v: unknown): void;

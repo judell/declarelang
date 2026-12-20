@@ -30,8 +30,8 @@ import { descends, viewExt, type ClassDesc } from "./describe.js";
 import { type Body, type MethodSpec, type Template } from "./template.js";
 import { tmplOf, parentOf, croot, kids, named, ownNamed, rootOf, alive, onForget, ownCell, disownCell, type Handle, paintsElsewhere } from "./store.js";
 import { kernel, trackCell, touchCell, isTracking, profileHook } from "../reactive.js";
-import { read, write, value, slotReader, BUILDING } from "./values.js";
-import { scriptWrote, rowWrote } from "./plans.js";
+import { read, write, value, slotReader } from "./values.js";
+import { scriptWrote } from "./wrote.js";
 import { ruleComputing, ruleYields, retireRule } from "./rules.js";
 import { slotTaken } from "./place-pass.js";
 import { dropAxis } from "./extent.js";
@@ -318,8 +318,6 @@ function nameCell(scope: Handle, name: string): number {
   let m = NAME_CELLS[scope];
   if (m === undefined) NAME_CELLS[scope] = m = new Map();
   let c = m.get(name);
-  // (named, so a list's rows may share a rule that reads a name: names move rarely, and nameMoved
-  // takes the row off the plan when one does — plans.ts)
   if (c === undefined) m.set(name, (c = ownCell(kernel().addCell(0, false), scope, "$names")));
   return c;
 }
@@ -327,11 +325,7 @@ function nameCell(scope: Handle, name: string): number {
  *  readers read again. */
 export function nameMoved(scope: Handle, name: string): void {
   const c = NAME_CELLS[scope]?.get(name);
-  if (c === undefined) return;
-  touchCell(c);
-  // (a name settling into place as its row is built — a State applied as the row is made — is no
-  // move: the row's leader was built the same way. One that moves after takes the row off the plan)
-  if (BUILDING.depth === 0) rowWrote(scope, "$names", true);
+  if (c !== undefined) touchCell(c);
 }
 onForget((h) => {
   const m = NAME_CELLS[h];
@@ -411,28 +405,21 @@ const USES = new WeakMap<Body, { parent: boolean; classroot: boolean; keepsThis:
  *  runs, may use the cursor. */
 const ESCAPES = /\bthis\b(?!\s*(?:\.|\?\.|\[))/;
 const CLOSURE = /=>|\bfunction\b/;
-/** Does a body use its view, its parent or its classroot AS A VALUE (`chosen == this`, `{ parent }`),
- *  not only read through it (`this.x`)? Such a body's answer differs by view even where every cell it
- *  reads is the same: a list's rows may not share it (rules.ts bindRules, plans.ts). */
-const IDENTITY = new WeakMap<Body, boolean>();
-const BARE = /(?<![.\w$])(this|parent|classroot)\b(?!\s*(?:\.|\?\.|\[|:|=(?!=)))/;
-export function usesIdentity(fn: Body): boolean {
-  let v = IDENTITY.get(fn);
-  if (v === undefined) {
-    const inner = (fn as { $inner?: Body }).$inner ?? fn;
-    if ((inner as { $thisSafe?: boolean }).$thisSafe === true) v = (inner as { $identity?: boolean }).$identity === true;
-    else {
-      // (a cast, `(parent as Row)._rad`, compiles to `(parent)._rad`: a read through it, not its use)
-      const src = Function.prototype.toString.call(inner);
-      v = BARE.test(src.slice(src.indexOf(")", src.indexOf("(")) + 1).replace(/\(\s*(this|parent|classroot)\s*\)/g, "$1"));
-    }
-    IDENTITY.set(fn, v);
-  }
-  return v;
-}
+/** The compiler's facts on a body (lower.ts withUses), when it gave them: bits of BODY_USES. */
+const BODY_KEEPS_THIS = 4, BODY_KEEPS_ROOT = 8, BODY_PARENT = 16, BODY_ROOT = 32;
+const usesBits = (fn: Body): number | undefined => {
+  const u = (fn as { $uses?: number }).$uses ?? ((fn as { $inner?: Body }).$inner as { $uses?: number } | undefined)?.$uses;
+  return typeof u === "number" ? u : undefined;
+};
 function usesOf(fn: Body): { parent: boolean; classroot: boolean; keepsThis: boolean; keepsClassroot: boolean } {
   let u = USES.get(fn);
   if (u === undefined) {
+    const bits = usesBits(fn);
+    if (bits !== undefined) {
+      u = { parent: (bits & BODY_PARENT) !== 0, classroot: (bits & BODY_ROOT) !== 0, keepsThis: (bits & BODY_KEEPS_THIS) !== 0, keepsClassroot: (bits & BODY_KEEPS_ROOT) !== 0 };
+      USES.set(fn, u);
+      return u;
+    }
     const inner = (fn as { $inner?: Body }).$inner ?? fn;   // (a body that names Keyboard is wrapped: askingKeys)
     const src = Function.prototype.toString.call(inner);
     const open = src.indexOf("("), close = src.indexOf(")", open);

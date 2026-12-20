@@ -22,6 +22,7 @@
 //   defaultPlacement (children of later sources go into a named child), keyBindings layers,
 //   links (the compiler's navigation relation), `exists` and State (lowered by the parser to a
 //   State), class-typed slots other than `layout`.
+import { SLOW } from "./slow.js";
 import { DeclareError } from "../errors.js";
 import { compileBody, compileExpr, bodyLabel, currentScriptScope, withScriptScope } from "../expr.js";
 import { isPercent, isAlign, nullablePrimitive } from "../value.js";
@@ -29,7 +30,6 @@ import { literalValue, literalList, declDefault } from "../literal-read.js";
 import { builtIn, describeDeclared, descends, viewFixed, viewExt } from "./describe.js";
 import { STATE_CHILD_NAMES } from "./template.js";
 import { shapeNames } from "../shape-resolve.js";
-import { RECORD_SLOTS } from "./values.js";
 /** A class's own position and size are defaults a parent's layout may take over (main's
  *  CLASS_DEFAULT_GEOMETRY): what a class body binds there yields; what a use site binds claims. */
 const CLASS_DEFAULT_GEOMETRY = new Set(["x", "y", "width", "height"]);
@@ -101,7 +101,7 @@ function declaredAttrs(decls, owner, shapes = NO_SHAPES) {
             nullable: nullable !== null,
             readOnly: d.readOnly,
             ...(written === "Color" ? { color: true } : {}),
-            ...(shapes.has(written.endsWith("[]") ? written.slice(0, -2) : written) ? (RECORD_SLOTS.add(d.name), { record: true }) : {}),
+            ...(shapes.has(written.endsWith("[]") ? written.slice(0, -2) : written) ? { record: true } : {}),
         };
     }
     return specs;
@@ -144,7 +144,7 @@ function lowerFresh(el, ctx, root, cascade, owner = null) {
         children: [], members: [], datapath: null, layout: null,
         ownNames: [...new Set([...(dc?.chain ?? []), el].flatMap((b) => levelNames(b, ctx)))],
         written: new Set(), atSite: new Set(),
-        overrides: [],
+        overrides: [], perInstance: new Set(), reads: Object.create(null),
     };
     // methods and handlers: a later source's replaces an earlier one's; a source that says `super`
     // keeps what was there before it, for its bodies' `$base`
@@ -165,7 +165,7 @@ function lowerFresh(el, ctx, root, cascade, owner = null) {
                 const c = compileBody(params, m.body, bodyLabel(el.tag, m.name, m.pos));
                 if ("error" in c)
                     throw new DeclareError(`${el.tag}.${m.name}: ${c.error}`, m.pos);
-                fn = c.fn;
+                fn = withUses(c.fn, m.uses);
             }
             const spec = { fn, outer: s.outer, name: m.name, base };
             (/^on[A-Z]/.test(m.name) ? t.handlers : t.methods).set(m.name, spec);
@@ -205,7 +205,7 @@ function lowerFresh(el, ctx, root, cascade, owner = null) {
         for (const d of s.el.decls) {
             if (d.def?.kind !== "code" || attrs.has(d.name))
                 continue;
-            t.rules.push({ kind: "default", attr: d.name, fn: expr(d.def.src, el.tag, d.name, d.def.pos), outer: s.outer, pos: d.def.pos, src: d.def.src, ...(d.def.deps?.length ? { deps: d.def.deps } : {}), ...(d.def.readsContents === true ? { readsContents: true } : {}) });
+            t.rules.push({ kind: "default", attr: d.name, fn: withUses(expr(d.def.src, el.tag, d.name, d.def.pos), d.def.uses), outer: s.outer, pos: d.def.pos, src: d.def.src, ...(d.def.deps?.length ? { deps: d.def.deps } : {}), ...(d.def.readsContents === true ? { readsContents: true } : {}) });
         }
     }
     // (the link an activation handler's openURL names: the nearest source's — main's instantiate)
@@ -273,6 +273,19 @@ function lowerFresh(el, ctx, root, cascade, owner = null) {
     compactBlock(t);
     return t;
 }
+/** What the compiler found a body uses (runtime/src/deps.ts, compiler dep-extract.ts bodyUses), on the
+ *  body itself: engine/objects.ts reads it before the body's text. (A body is one function per text, and
+ *  one text uses what it uses.) */
+function withUses(fn, uses) {
+    // (a program whose bodies carry what they use gives a body that uses nothing no entry: none)
+    const u = uses ?? (BODY_FACTS ? 0 : undefined);
+    if (u !== undefined && fn !== null && typeof fn === "function")
+        fn.$uses = u;
+    return fn;
+}
+/** Does the program being built carry its bodies' facts (compiler dep-extract.ts)? boot.ts says. */
+let BODY_FACTS = false;
+export function programCarriesFacts(on) { BODY_FACTS = on; }
 /** A child or member as its parent's template holds it. Its own template is lowered the first time
  *  anything reads `t`: a screen or an overlay not built at load is not lowered at load either. */
 class Child {
@@ -287,6 +300,11 @@ class Child {
         this.#t = t;
         this.#make = make ?? null;
         this.family = t !== null ? t.cls.family : family;
+        // (the shortcut off: lowered now, as its parent is — engine/slow.ts)
+        if (t === null && SLOW.has("lazy")) {
+            this.#t = this.#make();
+            this.#make = null;
+        }
     }
     get t() {
         let t = this.#t;
@@ -362,6 +380,7 @@ function compactBlock(t) {
         if (m.family === "state")
             for (const o of m.t.overrides)
                 keep.add(o.attr);
+    t.perInstance = new Set(keep);
     // a view's extension: its own per instance where the template moves one of its fields (a rule,
     // an animator, a State's override) or scrolls (its offsets are written as it scrolls); else
     // shared — an instance that writes one later takes its own then (values.ts)
@@ -572,7 +591,7 @@ function lowerAttr(t, attr, outer, site, ctx, owner = null) {
     }
     const yielding = !site && CLASS_DEFAULT_GEOMETRY.has(name);
     if (v.kind === "code") {
-        const fn = expr(v.src, t.tag, name, v.pos);
+        const fn = withUses(expr(v.src, t.tag, name, v.pos), v.uses);
         if (route === "cursor")
             t.datapath = { fn, outer };
         // (a size taken from the parent's: left out of the parent's content — in only some branches,

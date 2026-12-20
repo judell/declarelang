@@ -122,12 +122,79 @@ of `visibleRect`) becomes compile-time: static deps say who reads it.
 
 ## 3. The settle
 
-Unchanged in meaning; moved: two phases (values, then draw re-records), invalidate through
-edges, run in dependency order, equality-gated writes, one-owner enforcement, the cycle guard
-(100), afterSettle steps and change events at the close, looping to quiescence. Pass ordering
-is precomputed from the static edges (a topological order per phase), with `DYNAMIC` rules
-re-sorted when they rewire. Springs, animators and the visibility feed are rules the kernel
-advances on the host's frame clock, so a frame that touches only numeric rules never enters JS.
+Two phases (values, then draw re-records), invalidation through edges, equality-gated writes,
+one-owner enforcement, the cycle guard (100 runs of one rule in one settle), afterSettle steps
+and change events at the close, looping until nothing is left. Springs, animators and the
+visibility feed are rules the kernel advances on the host's frame clock, so a frame that touches
+only numeric rules never enters JS.
+
+### Order: by height (2026-12-18)
+
+A rule runs after every rule that writes what it reads. Each rule has a **height**, one more
+than the height of every rule that writes a cell it reads, and a settle runs the lowest height
+first (per phase, phase 0 before phase 1; within one height, in the order the rules were woken).
+So a rule outside a loop never runs on a mix of moved and unmoved inputs, and runs once per
+settle however many of its inputs move.
+
+What the order is made from:
+
+- **Reads.** Every edge a rule takes (`link`: a static edge, a tracked read, a kernel rule's
+  linked fields) orders it above that cell's writer.
+- **Writers.** A cell's writer is its owner, else the rule whose target it is, else the first
+  rule whose run wrote it — a write the kernel makes while a rule runs (`set_value`: a layout
+  placing its children, the visibility rule's side fields) and a write the host makes while a
+  rule runs (`kernel_set_writer`, from `touchCell`) both name it. Each rule keeps the cells it
+  writes on a list (`Rule.whead`, `cell_wnext`), so a change in its height reaches their readers.
+- **Raising.** When a rule's height must rise, the rise is carried down to everything that reads
+  what it writes (`raise_to`, a depth-first walk on an explicit stack in the arena). Heights only
+  rise; a steady settle does no ordering work at all, only pops from the lowest bucket.
+- **Loops.** A raise that comes back to a rule on its own path has found a loop — rules that
+  read, through one another, what they write: a layout and the text that wraps in it, the desktop
+  dock's magnification and its layout. The rules on that path become one loop (`Rule.loop`, a
+  ring), at one height, and run in the order they were woken, each pass of the loop as before.
+  Loops only merge; a rule leaves its loop when it is freed.
+- **A loop's height is what feeds it from outside.** When a raise closes a loop, each rule on the
+  path goes back to the height it had before the raise — it was lifted only past another rule of
+  the loop — except the first, when what lifted it stays outside. (Taking the highest height on
+  the path instead raised a loop one step for every row built into it, for good.)
+- **Heights are an order, not a count.** Only which is lower matters. They rise as the graph is
+  learned and nothing lowers them one at a time, so when they would outgrow the queue's room, or
+  stand far above the number of rules there are, they are renumbered: the heights in use become
+  0, 1, 2 … in the same order, the queue kept as it was (`renumber`). There is no cap, and no
+  point at which order is lost. Where a later rule lands among the heights depends on when they
+  were last renumbered, so both kernels renumber at the same moments, by one test on what both
+  hold alike (`crowded`: the highest height has passed twice the live rules and a margin), and
+  the C kernel reserves room for that many heights.
+- **Nothing is ordered by who made what.** A list that writes its rows' records and reads their
+  heights is a loop like any other, found by the raise, and its rules run in the order they were
+  woken — which is the estimate-then-correct pass a virtualized list needs. (Three rules tried on
+  2026-12-18 and removed the same day, each found wanting by an independent review: a builder
+  waiting behind the rules it made, a cap of 1,024 heights, and a loop taking the highest height
+  on its path.)
+
+What it replaced: FIFO order, with a pull before each rule that ran queued writers of its inputs
+first and then, deeper, writers not yet queued — and, to keep that walk affordable on a layout
+over thousands of children, a budget, a fan-in cap and a test for writers in a loop. Each of
+those was an exception to the order rather than the order; heights need none of them.
+
+**A run the host asks for** (`kernel_run`, a rule's first evaluation at bind, outside a settle)
+still runs the queued writers of what it reads first, theirs before them, so a first computed
+value — what a spring primes from — is what the world settles to. One of those writers may take
+down the view the rule belongs to (a list's rule, discarding a row): the rule is held while they
+run, and one found dead afterwards is freed and not run. The same holds for each writer while its own
+writers run, and the walk of a rule's reads ends when the rule has died or has run and starts again when a
+cell it read was freed under it. A run a body asks for while a pull is going on (binding a row
+inside a writer the pull ran) shares that pull's visits, and a rule running or held is never
+entered.
+
+**A call refused for room has changed nothing.** `kernel_add_rule` finds the room for every read
+before it makes the rule, and `kernel_rewire` after it has given the old reads back; the loader
+grows the tables and asks again.
+
+**A rule's error is its last run's.** A rule that throws keeps its last value and the settle
+goes on; the error is reported when the settle ends, and only if the rule's last run in it still
+threw. A loop's pass on a value about to move can throw and then run clean; that is not an error
+of the program's (reactive.ts `FAILED`).
 
 ## 4. The ABI
 

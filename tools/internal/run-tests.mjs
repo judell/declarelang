@@ -140,8 +140,9 @@ const SUITE = [
   "test/files-browser.test.mjs",
   "test/include-origin-browser.test.mjs",   // a program on another origin finds its includes beside it
   "test/virtual-recycle-browser.test.mjs",  // virtualized rows of replicated children: a far jump's give-back, the first fill
-  "test/showrow-virtual-browser.test.mjs",  // Table.showRow in a virtualized list: a far record, a kept row far off; long jumps
-  "test/row-plan-slots.test.mjs",            // sibling views from one template in a row each keep their own plan
+  "test/virtual-jump-browser.test.mjs",   // a long jump down rows that replicate their children, to the end and back
+  "test/row-plan-slots.test.mjs",            // sibling views from one template in a row each keep their own values
+  "test/template-values.test.mjs",           // a value an instance takes from its template: who is woken when one gets its own
   "test/recycled-views.test.mjs",            // nothing of a view that went reaches the view built in its place
   "test/focused-input-retirement.test.mjs",  // a TextInput in a list's row: its row goes mid-edit; the first-built field's row goes
   "test/canvas-to-image.test.mjs",           // a drawing that crosses the image limit changes element: no canvas under an image
@@ -212,11 +213,18 @@ const RELEASE = [
   "test/swatchbook.test.mjs",      // every combination of what a view can look like, DOM vs canvas: layout exactly, pixels per swatch against a baseline
 ];
 
+// Run by hand, when a change to the engine calls for it, and in no tier: whole-corpus checks of the
+// engine's shortcuts (`node test/<file>`).
+//   test/shortcuts-differential.test.mjs — every app the same with the shortcuts on and off, started
+//     and pressed through (ALL=1: the corpus)
+
 // Files that measure the machine's own timing, run ALONE once the others are done:
 // beside other files their numbers are the load's, not the program's.
 const SOLO = new Set(["test/profile.test.mjs", "test/files-browser.test.mjs"]);   // files-browser: the native file chooser opens late under load
 
 const LIMIT_S = Number(process.env.TEST_FILE_LIMIT) || 180;
+// (a file whose work is long by design, with its own limit)
+const OWN_LIMIT_S = {};
 const argv = process.argv.slice(2);
 let jobs = Number(process.env.TEST_JOBS) || Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
 const files = [];
@@ -253,11 +261,11 @@ const run = (f, live) => new Promise((done) => {
   const timer = setTimeout(() => {
     overran = true;
     try { process.kill(-p.pid, "SIGKILL"); } catch { /* already gone */ }
-  }, LIMIT_S * 1000);
+  }, (OWN_LIMIT_S[f] ?? LIMIT_S) * 1000);
   p.on("close", (code, signal) => {
     clearTimeout(timer);
     const s = (Date.now() - t) / 1000;
-    const limit = LIMIT_S;
+    const limit = OWN_LIMIT_S[f] ?? LIMIT_S;
     const why = overran ? `  FAILED — still running at its ${limit} s limit, stopped (TEST_FILE_LIMIT sets it)` : code === 0 ? "" : "  FAILED";
     if (live) { if (overran) console.error(`\n── ${f}${why}`); }
     else process.stdout.write(`\n── ${f} (${s.toFixed(1)} s)${why}\n${out}`);
