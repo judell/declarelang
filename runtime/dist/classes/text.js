@@ -12,17 +12,18 @@
 // line wide, its lines at their advance tall — wrapped to its width when it has one (`wrap`) or to
 // `wrapWidth`, clamped to `maxLines` — plus its padding. These are rules of the class's own that
 // yield to anything that sets the size.
-import { defineClass } from "../engine/describe.js";
+import { defineClass, descends } from "../engine/describe.js";
 import { RD, shown, rendererPresent } from "../engine/host.js";
 import { tmplOf, parentOf, onForget } from "../engine/store.js";
 import { value, read } from "../engine/values.js";
-import { addClassRule } from "../engine/rules.js";
+import { addClassRule, rulesOf } from "../engine/rules.js";
 import { sizedByRunForGood, sizedByRun } from "../engine/stack-pass.js";
 import { slotTaken } from "../engine/place-pass.js";
-import { wroteByScript } from "../engine/wrote.js";
+import { programSet, onSetterMoved } from "../engine/setter.js";
+import { kernel } from "../reactive.js";
 import { fontString, fontMetrics, textWidth, wrapLines, transformText, capHeight, xHeight } from "../measure.js";
 import { insetSides, shadowEqual } from "../value.js";
-import { familyCss, heldFamily } from "../font-value.js";
+import { familyCss, heldFamily, firstLookWaits } from "../font-value.js";
 import { familiesGeneration } from "../face-table.js";
 import { View, directsItself, trackDirections } from "./view.js";
 import { physicalAlign, runDirection } from "../text-direction.js";
@@ -33,6 +34,12 @@ import { maySet } from "../engine/template.js";
  *  written as a name, or a list of them, is itself. */
 const HOLD_KEY = [];
 onForget((h) => { HOLD_KEY[h] = undefined; });
+/** Is the run's font still inside its wait, the run not yet shown in any family? Then it is not
+ *  measured until the font settles (font-value.ts firstLookWaits): its size is 0 meanwhile. */
+function waitsForFace(h) {
+    const v = read(h, "fontFamily");
+    return v !== null && typeof v === "object" && firstLookWaits(HOLD_KEY[h] ??= {}, "fontFamily", v);
+}
 function familyOfRun(h) {
     const v = read(h, "fontFamily");
     if (v === null || typeof v !== "object" || Array.isArray(v))
@@ -55,7 +62,7 @@ export function fontOf(h) {
     // (its figures too: the features ride the family it measures in, as the one it paints in —
     // measure.ts effectiveFamily)
     return fontString({ fontFamily: familyOfRun(h), fontSize: Number(read(h, "fontSize")) || 16,
-        fontWeight: String(read(h, "fontWeight") ?? "normal"), italic, smallCaps: caps,
+        fontWeight: (read(h, "fontWeight") ?? "normal"), italic, smallCaps: caps,
         ...(setsFigures(tmplOf[h]) ? { numeralStyle: read(h, "numeralStyle"), numeralWidth: read(h, "numeralWidth"), slashedZero: read(h, "slashedZero") } : {}) });
 }
 function padOf(h) {
@@ -82,7 +89,7 @@ export function lineAdvance(h, font) {
 // ── its size, where nothing sets it ──────────────────────────────────────────────────────────
 /** Its width from its text: its widest line (wrapped at `wrapWidth` when it has one), plus padding. */
 function measuredWidth(h) {
-    if (!rendererPresent())
+    if (!rendererPresent() || waitsForFace(h))
         return 0;
     const font = fontOf(h), text = shownText(h), ls = Number(read(h, "letterSpacing")) || 0, pd = padOf(h);
     const ww = Number(read(h, "wrapWidth")) || 0;
@@ -92,7 +99,7 @@ function measuredWidth(h) {
 /** Does the run size its own width — nothing written, computed, given by its parent's run or a
  *  layout, or set by script? */
 function ownWidth(h) {
-    return !templateGivesWidth(tmplOf[h]) && !slotTaken(h, "width") && !wroteByScript(h, "width");
+    return !templateGivesWidth(tmplOf[h]) && !slotTaken(h, "width") && !programSet(h, "width");
 }
 /** Does the template give its runs a width (written, a rule of its own, or a run that flexes it)? */
 const GIVES_WIDTH = new WeakMap();
@@ -102,6 +109,14 @@ function templateGivesWidth(t) {
         GIVES_WIDTH.set(t, (v = t.written.has("width") || t.rules.some((r) => r.attr === "width") || t.written.has("flexes") || t.written.has("shrinks")));
     return v;
 }
+// (a run sizing its own width reads none, so its other measures are asked again as its width changes hands)
+onSetterMoved((h, attr) => {
+    if (attr !== "width" || !descends(tmplOf[h].cls, "Text"))
+        return;
+    for (const a of ["height", "$style", "truncated"])
+        for (const id of rulesOf(h, a))
+            kernel().invalidate(id);
+});
 /** Does the run wrap at its box: a width given it, or one taken from a `wrapWidth` (main's
  *  $bounded)? A run sizing its own width, with no `wrapWidth`, is not — and reads no width (most
  *  labels: a rule that read it would run again as the width landed). One given its width reads it:
@@ -124,7 +139,7 @@ function linesOf(h, font, text, pd = padOf(h)) {
  *  which ends in an ellipsis (one line that does not wrap, or a word too long to). */
 function truncatedOf(h) {
     const max = Number(read(h, "maxLines")) || 0;
-    if (max <= 0 || !rendererPresent())
+    if (max <= 0 || !rendererPresent() || waitsForFace(h))
         return false;
     const font = fontOf(h);
     const lines = linesOf(h, font, shownText(h));
@@ -138,7 +153,7 @@ function truncatedOf(h) {
 /** Its height from its text: its lines (wrapped at its box when it is bounded and wraps), at most
  *  `maxLines`, at their advance, plus padding. */
 function measuredHeight(h) {
-    if (!rendererPresent())
+    if (!rendererPresent() || waitsForFace(h))
         return 0;
     const font = fontOf(h), text = shownText(h), pd = padOf(h);
     let lines = linesOf(h, font, text, pd).length;

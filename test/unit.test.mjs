@@ -5517,7 +5517,7 @@ await test("font: a Font in a family slot names its family — a system font's, 
   const { familyCss } = await import("../runtime/dist/font-value.js");
   const r = await compile(`App [ fontFamily = { [this.body, "sans-serif"] },
     body: Font [ family = "Helvetica, Arial" ],
-    title: Font [ FontFace [ src = "https://example.com/arimo-700.woff2", weight = bold ] ],
+    title: Font [ FontFace [ source = "https://example.com/arimo-700.woff2", weight = bold ] ],
     t: Text [ text = "hi", fontFamily = { this.parent.title } ],
     under: View [ ff: object = { provided("fontFamily") } ] ]`, {});
   assert.deepEqual(r.errors, []);
@@ -5537,12 +5537,12 @@ await test("font: a Font in a family slot names its family — a system font's, 
 await test("font: a FontFace's literals — a url()/local() list, weight numbers and range(lo, hi) — become the CSS a face registers with", async () => {
   const { faceSourceCss, faceWeightDescriptor } = await import("../runtime/dist/face-literal.js");
   const app = buildProgram(await compiled(`App [ f: Font [
-    a: FontFace [ src = [local("Work Sans Bold"), "ws.woff2"], weight = bold ],
-    b: FontFace [ src = url("b.woff2"), weight = 350, italic = true ],
-    c: FontFace [ src = "vari.woff2", weight = range(100, 900) ] ] ]`));
+    a: FontFace [ source = [local("Work Sans Bold"), "ws.woff2"], weight = bold ],
+    b: FontFace [ source = url("b.woff2"), weight = 350, italic = true ],
+    c: FontFace [ source = "vari.woff2", weight = range(100, 900) ] ] ]`));
   const same = (u) => u;
-  assert.equal(faceSourceCss(app.f.a.src, same), `local("Work Sans Bold"), url("ws.woff2")`, "local() names an installed face; a list tries each");
-  assert.equal(faceSourceCss(app.f.b.src, same), `url("b.woff2")`);
+  assert.equal(faceSourceCss(app.f.a.source, same), `local("Work Sans Bold"), url("ws.woff2")`, "local() names an installed face; a list tries each");
+  assert.equal(faceSourceCss(app.f.b.source, same), `url("b.woff2")`);
   assert.equal(faceSourceCss("fonts/x.woff2", (u) => "/app/" + u), `url("/app/fonts/x.woff2")`, "a relative file resolves beside the program");
   assert.deepEqual([app.f.a.weight, app.f.b.weight, app.f.c.weight].map(faceWeightDescriptor), ["700", "350", "100 900"]);
   assert.equal(app.f.b.italic, true);
@@ -5560,20 +5560,20 @@ await test("numeric font weights: fontWeight = 350 beside the keywords; a FontFa
   assert.equal(cssWeight(app.c.fontWeight), "650", "a bound number rides the same slot");
   for (const [src, re] of [
     ["Text [ fontWeight = 1200 ]", /a FontWeight \(one of .*, or a number 1–1000\)/],
-    ["App [ f: Font [ FontFace [ src = \"f.woff2\", weight = 1200 ] ] ]", /a numeric weight is a whole number 1–1000/],
-    ["App [ f: Font [ FontFace [ src = \"f.woff2\", weight = range(900, 100) ] ] ]", /lo < hi/],
-    ["App [ f: Font [ FontFace [ src = \"f.woff2\", weight = \"bold\" ] ] ]", /a FontFace weight is a token/],
+    ["App [ f: Font [ FontFace [ source = \"f.woff2\", weight = 1200 ] ] ]", /a numeric weight is a whole number 1–1000/],
+    ["App [ f: Font [ FontFace [ source = \"f.woff2\", weight = range(900, 100) ] ] ]", /lo < hi/],
+    ["App [ f: Font [ FontFace [ source = \"f.woff2\", weight = \"bold\" ] ] ]", /a FontFace weight is a token/],
   ]) await assert.rejects(async () => build(src), re, src);
 });
 
 await test("font: a font's shape is checked — FontFace placement and children, family vs faces, sources, the retired declaration", () => {
   const errs = (src) => check(parseProgram(src)).map((e) => e.message);
-  assert.match(errs(`App [ f: Font [ FontFace [ src = "x.woff2", weight = heavy ] ] ]`)[0], /'heavy' is not a weight — a token .*, a number 1–1000, or range/);
-  assert.match(errs(`App [ f: Font [ FontFace [ weight = bold ] ] ]`)[0], /a FontFace needs a src/);
+  assert.match(errs(`App [ f: Font [ FontFace [ source = "x.woff2", weight = heavy ] ] ]`)[0], /'heavy' is not a weight — a token .*, a number 1–1000, or range/);
+  assert.match(errs(`App [ f: Font [ FontFace [ weight = bold ] ] ]`)[0], /a FontFace needs a source/);
   assert.match(errs(`App [ f: Font [ Text [ text = "x" ] ] ]`)[0], /a Font holds FontFace children only — not 'Text'/);
-  assert.match(errs(`App [ FontFace [ src = "x.woff2" ] ]`)[0], /a FontFace belongs inside a Font/);
-  assert.match(errs(`App [ f: Font [ family = "X", FontFace [ src = "x.woff2" ] ] ]`)[0], /'family' names a system font/);
-  assert.match(errs(`App [ f: Font [ FontFace [ src = 12 ] ] ]`)[0], /a face source is a URL string/);
+  assert.match(errs(`App [ FontFace [ source = "x.woff2" ] ]`)[0], /a FontFace belongs inside a Font/);
+  assert.match(errs(`App [ f: Font [ family = "X", FontFace [ source = "x.woff2" ] ] ]`)[0], /'family' names a system font/);
+  assert.match(errs(`App [ f: Font [ FontFace [ source = 12 ] ] ]`)[0], /a face source is a URL string/);
   assert.match(errs(`font Body [ family = "Helvetica" ] App [ ]`)[0], /'font Body \[ … \]' is not a top-level declaration — .*body: Font \[ … \]/);
 });
 
@@ -8362,6 +8362,49 @@ await test("sources: a source member does not collide with `<->` lexing", async 
 // ── typed bodies: TS syntax is checked, then STRIPPED for emission ───────────
 
 // ── interaction intrinsics: hovered/pressed (interaction.ts) ─────────────────
+
+await test("a computed dataset is worked out once for a handler's writes, however many reads follow them", async () => {
+  const app = buildProgram(await compiled(`script { let made = 0; function make(k: number): number { made = made + 1; return k } function count(): number { return made } }
+App [ width = 100, height = 100, k: number = 1, z: number = 0, double: number = { app.k * 2 }, made(): number { return count() },
+  d: Dataset [ schema = [ v: number ], contents = { { v: make(app.k) } } ],
+  loop(): number { app.k = app.k + 1; let last = 0; for (let i = 0; i < 20; i++) { app.z = i; last = app.double }; return last + app.d.value.v } ]`));
+  settle();
+  const before = app.made();
+  assert.equal(app.loop(), 4 + 2, "what the handler reads is current");
+  assert.equal(app.made() - before, 1, "worked out once in the handler");
+  settle();
+  assert.equal(app.made() - before, 1, "and not again as it settles");
+});
+
+await test("a computed dataset that throws as a handler reads is asked again by the next read, and reported by the settle", async () => {
+  const app = buildProgram(await compiled(`script { function f(k: number): number { if (k == 2) { throw new Error("bad k") } return k * 10 } }
+App [ width = 100, height = 100, k: number = 1, z: number = 0,
+  d: Dataset [ schema = [ v: number ], contents = { { v: f(app.k) } } ],
+  look(): string { try { return "" + app.d.value.v } catch (e) { return "throws" } },
+  go(): string { app.k = 2; const first = app.look(); app.z = 7; return first + ", " + app.look() } ]`));
+  settle();
+  const said = [], was = console.error; console.error = (...a) => { said.push(a.join(" ")); };
+  try {
+    assert.equal(app.go(), "throws, throws", "never the old value as if it were current");
+    assert.throws(() => settle(), /bad k/);
+  } finally { console.error = was; }
+  assert.ok(said.some((l) => /Dataset\.contents/.test(l) && /bad k/.test(l)), "named: " + said.join(" | "));
+  app.k = 3; settle();
+  assert.equal(app.d.value.v, 30);
+});
+
+await test("hovered: runs once what moved has settled — many layouts landing in turn are not a cycle", async () => {
+  const n = 150;   // (past the settle's limit of 100 runs of one rule)
+  const boxes = Array.from({ length: n }, (_, i) => `v${i}: View [ width = 400,
+    layout: WrappingLayout [ spacing = { ${i === 0 ? "app.seed" : `app.v${i - 1}.b.x - 9`} } ],
+    a: View [ width = 10, height = 2 ], b: View [ width = 10, height = 2 ] ]`).join(",\n");
+  const app = buildProgram(await compiled(`App [ width = 400, height = 400, seed: number = 1,\n${boxes} ]`));
+  app.pointerHovering = true; app.pointerX = 5; app.pointerY = 1; settle();
+  assert.equal(app.v149.hovered, true);
+  app.seed = 7; settle();
+  assert.equal(app.v149.b.x, 17 + 149, "each layout after the one it reads");
+  assert.equal(app.v149.hovered, true);
+});
 
 await test("hovered: the hit chain — leaf and ancestors, updated by pointer writes", async () => {
   const app = buildProgram(await compiled(`App [ width = 200, height = 200,

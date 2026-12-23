@@ -726,7 +726,7 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
     if (depth > 64 || !known(rule)) return OK;
     const seen = pullSeen!, ran = rRanAt[rule];
     let reads = readsOf(rule);
-    for (let i = 0, again = 0; i < reads.length;) {
+    for (let i = 0; i < reads.length;) {
       const gen = cellGen, rl = rRelinks[rule], o = writerOfCell(reads[i]);
       if (o >= 0 && o !== rule && known(o) && !rFreed.has(o) && (rState[o] & (ST_DEAD | ST_SUSPENDED | ST_QUEUED)) === ST_QUEUED && !seen.has(o) && (rState[o] & ST_RUNNING) === 0) {
         seen.add(o);
@@ -736,11 +736,12 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
         if ((rState[o] & ST_DEAD) !== 0) { freeRule(o); if (e !== OK) return e; }
         else {
           if (e !== OK) return e;
-          if ((rState[o] & ST_QUEUED) !== 0) { qUnlink(o); const e2 = runQueued(o); if (e2 !== OK) return e2; }
+          // (run, not counted against the settle's limit: once a pull — kernel.c pull_owner)
+          if ((rState[o] & ST_QUEUED) !== 0) { qUnlink(o); rState[o] &= ~ST_QUEUED; if ((rState[o] & ST_SUSPENDED) === 0) { const e2 = run(o); if (e2 !== OK) return e2; } }
         }
       }
       if ((rState[rule] & ST_DEAD) !== 0 || rRanAt[rule] !== ran) return OK;
-      if (cellGen !== gen || rRelinks[rule] !== rl) { if (++again > 64) return OK; reads = readsOf(rule); i = 0; continue; }
+      if (cellGen !== gen || rRelinks[rule] !== rl) { reads = readsOf(rule); i = 0; continue; }
       i++;
     }
     return OK;
@@ -968,7 +969,9 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
       const base = code[w0 + i];
       if (!blockOk(base)) continue;
       if (VB(base, "visible") === 0 || VB(base, "ignoreClip") !== 0) continue;
-      if (percentOwned(base + (axis === 0 ? L.x : L.y)) || percentOwned(base + (axis === 0 ? L.width : L.height))) continue;
+      // (a size taken from this view's is left out; a place taken from it counts the child at its size)
+      if (percentOwned(base + (axis === 0 ? L.width : L.height))) continue;
+      const placed = percentOwned(base + (axis === 0 ? L.x : L.y));
       if (VB(base, "rotateX") !== 0 || VB(base, "rotateY") !== 0 || VB(base, "translateZ") !== 0) {
         host.decline(rule);                        // out of the plane: the host's footprint3D
         return rTarget[rule] >= 0 ? table[rTarget[rule]] : 0;
@@ -986,7 +989,7 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
         }
         lead = axis === 0 ? minX : minY; ext = axis === 0 ? maxX - minX : maxY - minY;
       }
-      const e = (axis === 0 ? VB(base, "x") : VB(base, "y")) + lead + ext;
+      const e = (placed ? 0 : (axis === 0 ? VB(base, "x") : VB(base, "y")) + lead) + ext;
       if (e > max) max = e;
     }
     // the container's own padding on this axis (kernel.c extent_run)
@@ -1000,8 +1003,10 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
   // the children.
   const LAYOUT_FIELDS = ["width", "height", "visible", "scale", "scaleX", "scaleY",
     "rotation", "skewX", "skewY", "pivotX", "pivotY", "rotateX", "rotateY", "translateZ"];
-  const ALIGN_NONE = 0, ALIGN_CENTER = 2, ALIGN_END = 3;
-  const kidsAt = (rule: number): number => (rElem[rule] >>> 1) !== ALIGN_NONE ? 4 : 2;
+  const ALIGN_NONE = 0, ALIGN_CENTER = 2, ALIGN_END = 3, REVERSIBLE = 8;
+  // (kernel.c LAYOUT_REVAT / LAYOUT_KIDS: the reversal's three words after the cross room, then the children)
+  const revAt = (rule: number): number => ((rElem[rule] >>> 1) & 3) !== ALIGN_NONE ? 4 : 2;
+  const kidsAt = (rule: number): number => revAt(rule) + ((rElem[rule] & REVERSIBLE) !== 0 ? 3 : 0);
   const cellOr = (cell: number, dflt: number): number => cell !== NONE && cell < ncells ? table[cell] : dflt;
   const layoutLink = (rule: number): number => {
     const w0 = rCode0[rule], n = rBody[rule], first = kidsAt(rule);
@@ -1031,7 +1036,7 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
   };
   const layoutRun = (rule: number): number => {
     const w0 = rCode0[rule], n = rBody[rule], first = kidsAt(rule);
-    const axis = rElem[rule] & 1, align = rElem[rule] >>> 1;
+    const axis = rElem[rule] & 1, align = (rElem[rule] >>> 1) & 3;
     const L = vl as Record<string, number>;
     const spacing = n > 1 ? cellOr(code[w0 + 1], 0) : 0;
     const baseOf = (word: number): number => word < LAYOUT_NOWRITE ? word : word - LAYOUT_NOWRITE;
@@ -1041,6 +1046,8 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
       for (let i = first; i < n; i++) {
         const base = baseOf(code[w0 + i]);
         if (!blockOk(base) || VB(base, "visible") === 0) continue;
+        // (measured from these children, the view leaves out one sized from it, and so does the line)
+        if (code[w0 + 2] === NONE && percentOwned(base + (axis === 0 ? L.height : L.width))) continue;
         const f = footprintOf(base), ext = axis === 0 ? f.extY : f.extX;
         if (ext > line) line = ext;
       }
@@ -1048,6 +1055,24 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
         const room = cellOr(code[w0 + 2], 0) - cellOr(code[w0 + 3], 0);
         if (room > line) line = room;
       }
+    }
+    // reversed (kernel.c layout_run): mirrored within the view's own flow room, or the run's length
+    let rev = false, extent = 0;
+    if ((rElem[rule] & REVERSIBLE) !== 0) {
+      const at = w0 + revAt(rule);
+      rev = cellOr(code[at], 0) !== 0;
+      if (rev && code[at + 1] !== NONE) extent = cellOr(code[at + 1], 0) - cellOr(code[at + 2], 0);
+      else if (rev) {
+        let run = 0, any = false;
+        for (let i = first; i < n; i++) {
+          const base = baseOf(code[w0 + i]);
+          if (!blockOk(base) || VB(base, "visible") === 0) continue;
+          const f = footprintOf(base);
+          run += (axis === 0 ? f.extX : f.extY) + spacing; any = true;
+        }
+        extent = any ? run - spacing : 0;
+      }
+      if (extent < 0) extent = 0;
     }
     let pos = 0;
     for (let i = first; i < n; i++) {
@@ -1061,10 +1086,12 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
       const f = footprintOf(base);
       const lead = axis === 0 ? f.leadX : f.leadY, ext = axis === 0 ? f.extX : f.extY;
       if (write) {
-        setValue(base + (axis === 0 ? L.x : L.y), pos - lead);
+        setValue(base + (axis === 0 ? L.x : L.y), rev ? extent - pos - ext - lead : pos - lead);
         if (align !== ALIGN_NONE) {
           const cext = axis === 0 ? f.extY : f.extX, clead = axis === 0 ? f.leadY : f.leadX;
-          const off = align === ALIGN_CENTER ? (line - cext) / 2 : align === ALIGN_END ? line - cext : 0;
+          // (one sized from the view, left out of the line, may be longer than it: it starts where the line does)
+          const band = cext > line && VB(base, "visible") !== 0 ? cext : line;
+          const off = align === ALIGN_CENTER ? (band - cext) / 2 : align === ALIGN_END ? band - cext : 0;
           setValue(base + (axis === 0 ? L.y : L.x), off - clead);
         }
       }
@@ -1138,6 +1165,10 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
       // writes taken first — it is current)
       drain();
       if (rRanAt[rule] !== ran && (rState[rule] & ST_QUEUED) === 0) return OK;
+      // (out of the queue, as a writer the pull runs is: run now, it is current until it is woken again.
+      // Not one run from inside its own run: the outer run lands its older value last, so the rule is
+      // still to run again)
+      if (!held && (rState[rule] & ST_QUEUED) !== 0) { qUnlink(rule); rState[rule] &= ~ST_QUEUED; }
       return run(rule);
     },
     invalidate: (rule) => { drainTrack(); if (known(rule)) invalidate(rule, NONE); },
@@ -1320,8 +1351,8 @@ export function instantiateKernelJS(host: KernelHost, caps: KernelCaps = {}): Ke
       return layoutLink(rule);
     },
     layoutAdd: (mode, words) => {
-      const align = mode >>> 1;
-      if (vl === null || align > ALIGN_END || words.length < (align !== ALIGN_NONE ? 4 : 2)) return ERR_BAD;
+      const align = (mode >>> 1) & 3;
+      if (vl === null || mode > (1 | (ALIGN_END << 1) | REVERSIBLE) || words.length < (align !== ALIGN_NONE ? 4 : 2) + ((mode & REVERSIBLE) !== 0 ? 3 : 0)) return ERR_BAD;
       const id = self.addRule(-1, K_LAYOUT, 0, [], 0);
       if (id < 0) return id;
       rElem[id] = mode; extentStore(id, Array.from(words, (w) => w >>> 0));

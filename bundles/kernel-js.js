@@ -1087,7 +1087,7 @@ ${new Error().stack ?? ""}`);
       return OK;
     const seen = pullSeen, ran = rRanAt[rule];
     let reads = readsOf(rule);
-    for (let i = 0, again = 0; i < reads.length; ) {
+    for (let i = 0; i < reads.length; ) {
       const gen = cellGen, rl = rRelinks[rule], o = writerOfCell(reads[i]);
       if (o >= 0 && o !== rule && known(o) && !rFreed.has(o) && (rState[o] & (ST_DEAD | ST_SUSPENDED | ST_QUEUED)) === ST_QUEUED && !seen.has(o) && (rState[o] & ST_RUNNING) === 0) {
         seen.add(o);
@@ -1103,17 +1103,18 @@ ${new Error().stack ?? ""}`);
             return e;
           if ((rState[o] & ST_QUEUED) !== 0) {
             qUnlink(o);
-            const e2 = runQueued(o);
-            if (e2 !== OK)
-              return e2;
+            rState[o] &= ~ST_QUEUED;
+            if ((rState[o] & ST_SUSPENDED) === 0) {
+              const e2 = run(o);
+              if (e2 !== OK)
+                return e2;
+            }
           }
         }
       }
       if ((rState[rule] & ST_DEAD) !== 0 || rRanAt[rule] !== ran)
         return OK;
       if (cellGen !== gen || rRelinks[rule] !== rl) {
-        if (++again > 64)
-          return OK;
         reads = readsOf(rule);
         i = 0;
         continue;
@@ -1474,8 +1475,9 @@ ${new Error().stack ?? ""}`);
         continue;
       if (VB(base, "visible") === 0 || VB(base, "ignoreClip") !== 0)
         continue;
-      if (percentOwned(base + (axis === 0 ? L.x : L.y)) || percentOwned(base + (axis === 0 ? L.width : L.height)))
+      if (percentOwned(base + (axis === 0 ? L.width : L.height)))
         continue;
+      const placed = percentOwned(base + (axis === 0 ? L.x : L.y));
       if (VB(base, "rotateX") !== 0 || VB(base, "rotateY") !== 0 || VB(base, "translateZ") !== 0) {
         host.decline(rule);
         return rTarget[rule] >= 0 ? table[rTarget[rule]] : 0;
@@ -1500,7 +1502,7 @@ ${new Error().stack ?? ""}`);
         lead = axis === 0 ? minX : minY;
         ext = axis === 0 ? maxX - minX : maxY - minY;
       }
-      const e = (axis === 0 ? VB(base, "x") : VB(base, "y")) + lead + ext;
+      const e = (placed ? 0 : (axis === 0 ? VB(base, "x") : VB(base, "y")) + lead) + ext;
       if (e > max)
         max = e;
     }
@@ -1524,8 +1526,9 @@ ${new Error().stack ?? ""}`);
     "rotateY",
     "translateZ"
   ];
-  const ALIGN_NONE = 0, ALIGN_CENTER = 2, ALIGN_END = 3;
-  const kidsAt = /* @__PURE__ */ __name((rule) => rElem[rule] >>> 1 !== ALIGN_NONE ? 4 : 2, "kidsAt");
+  const ALIGN_NONE = 0, ALIGN_CENTER = 2, ALIGN_END = 3, REVERSIBLE = 8;
+  const revAt = /* @__PURE__ */ __name((rule) => (rElem[rule] >>> 1 & 3) !== ALIGN_NONE ? 4 : 2, "revAt");
+  const kidsAt = /* @__PURE__ */ __name((rule) => revAt(rule) + ((rElem[rule] & REVERSIBLE) !== 0 ? 3 : 0), "kidsAt");
   const cellOr = /* @__PURE__ */ __name((cell, dflt) => cell !== NONE && cell < ncells ? table[cell] : dflt, "cellOr");
   const layoutLink = /* @__PURE__ */ __name((rule) => {
     const w0 = rCode0[rule], n = rBody[rule], first = kidsAt(rule);
@@ -1566,7 +1569,7 @@ ${new Error().stack ?? ""}`);
   }, "footprintOf");
   const layoutRun = /* @__PURE__ */ __name((rule) => {
     const w0 = rCode0[rule], n = rBody[rule], first = kidsAt(rule);
-    const axis = rElem[rule] & 1, align = rElem[rule] >>> 1;
+    const axis = rElem[rule] & 1, align = rElem[rule] >>> 1 & 3;
     const L = vl;
     const spacing = n > 1 ? cellOr(code[w0 + 1], 0) : 0;
     const baseOf = /* @__PURE__ */ __name((word) => word < LAYOUT_NOWRITE ? word : word - LAYOUT_NOWRITE, "baseOf");
@@ -1575,6 +1578,8 @@ ${new Error().stack ?? ""}`);
       for (let i = first; i < n; i++) {
         const base = baseOf(code[w0 + i]);
         if (!blockOk(base) || VB(base, "visible") === 0)
+          continue;
+        if (code[w0 + 2] === NONE && percentOwned(base + (axis === 0 ? L.height : L.width)))
           continue;
         const f = footprintOf(base), ext = axis === 0 ? f.extY : f.extX;
         if (ext > line)
@@ -1585,6 +1590,27 @@ ${new Error().stack ?? ""}`);
         if (room > line)
           line = room;
       }
+    }
+    let rev = false, extent = 0;
+    if ((rElem[rule] & REVERSIBLE) !== 0) {
+      const at2 = w0 + revAt(rule);
+      rev = cellOr(code[at2], 0) !== 0;
+      if (rev && code[at2 + 1] !== NONE)
+        extent = cellOr(code[at2 + 1], 0) - cellOr(code[at2 + 2], 0);
+      else if (rev) {
+        let run2 = 0, any = false;
+        for (let i = first; i < n; i++) {
+          const base = baseOf(code[w0 + i]);
+          if (!blockOk(base) || VB(base, "visible") === 0)
+            continue;
+          const f = footprintOf(base);
+          run2 += (axis === 0 ? f.extX : f.extY) + spacing;
+          any = true;
+        }
+        extent = any ? run2 - spacing : 0;
+      }
+      if (extent < 0)
+        extent = 0;
     }
     let pos = 0;
     for (let i = first; i < n; i++) {
@@ -1599,10 +1625,11 @@ ${new Error().stack ?? ""}`);
       const f = footprintOf(base);
       const lead = axis === 0 ? f.leadX : f.leadY, ext = axis === 0 ? f.extX : f.extY;
       if (write) {
-        setValue(base + (axis === 0 ? L.x : L.y), pos - lead);
+        setValue(base + (axis === 0 ? L.x : L.y), rev ? extent - pos - ext - lead : pos - lead);
         if (align !== ALIGN_NONE) {
           const cext = axis === 0 ? f.extY : f.extX, clead = axis === 0 ? f.leadY : f.leadX;
-          const off = align === ALIGN_CENTER ? (line - cext) / 2 : align === ALIGN_END ? line - cext : 0;
+          const band = cext > line && VB(base, "visible") !== 0 ? cext : line;
+          const off = align === ALIGN_CENTER ? (band - cext) / 2 : align === ALIGN_END ? band - cext : 0;
           setValue(base + (axis === 0 ? L.y : L.x), off - clead);
         }
       }
@@ -1718,6 +1745,10 @@ ${new Error().stack ?? ""}`);
       drain();
       if (rRanAt[rule] !== ran && (rState[rule] & ST_QUEUED) === 0)
         return OK;
+      if (!held && (rState[rule] & ST_QUEUED) !== 0) {
+        qUnlink(rule);
+        rState[rule] &= ~ST_QUEUED;
+      }
       return run(rule);
     }, "run"),
     invalidate: /* @__PURE__ */ __name((rule) => {
@@ -2012,8 +2043,8 @@ ${new Error().stack ?? ""}`);
       return layoutLink(rule);
     }, "layoutRewire"),
     layoutAdd: /* @__PURE__ */ __name((mode, words) => {
-      const align = mode >>> 1;
-      if (vl === null || align > ALIGN_END || words.length < (align !== ALIGN_NONE ? 4 : 2))
+      const align = mode >>> 1 & 3;
+      if (vl === null || mode > (1 | ALIGN_END << 1 | REVERSIBLE) || words.length < (align !== ALIGN_NONE ? 4 : 2) + ((mode & REVERSIBLE) !== 0 ? 3 : 0))
         return ERR_BAD;
       const id = self.addRule(-1, K_LAYOUT, 0, [], 0);
       if (id < 0)

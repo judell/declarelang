@@ -18,10 +18,11 @@ import { defineClass, descends } from "../engine/describe.js";
 import { tmplOf, rootOf, alive, onForget, type Handle } from "../engine/store.js";
 import { value, write } from "../engine/values.js";
 import { ruleComputing } from "../engine/rules.js";
+import { setByState, writeNatural } from "../engine/setter.js";
 import { RD, shown, whenShown } from "../engine/host.js";
 import { objectOf, fireHandler } from "../engine/objects.js";
 import { settleIfIdle } from "../reactive.js";
-import { resolveAsset } from "../asset-base.js";
+import { resolvePath } from "../asset-base.js";
 import { clipHost, type ClipSink, type ClipVoice } from "../clip-host.js";
 import { View } from "./view.js";
 
@@ -83,7 +84,7 @@ function load(h: Handle): void {
     if (src === "") return;
     s.sink ??= clipHost()!.sink();
     s.sink.setVolume(Number(value(h, "volume")), value(h, "muted") === true);
-    clipHost()!.decode(resolveAsset(src, objectOf(rootOf(h)))).then(({ clip, duration }) => {
+    clipHost()!.decode(resolvePath(src, objectOf(rootOf(h)))).then(({ clip, duration }) => {
       if (seq !== s.seq || !alive(h)) return;
       s.clip = clip;
       write(h, "duration", duration); write(h, "loaded", true);
@@ -112,8 +113,8 @@ function load(h: Handle): void {
       const vel = el as HTMLVideoElement;
       // its natural size, where nothing sets or computes its own; the picture, to its surface
       const t = tmplOf[h]!;
-      if (!t.written.has("width") && ruleComputing(h, "width") < 0) write(h, "width", vel.videoWidth);
-      if (!t.written.has("height") && ruleComputing(h, "height") < 0) write(h, "height", vel.videoHeight);
+      if (!t.written.has("width") && (setByState(h, "width") || ruleComputing(h, "width") < 0)) writeNatural(h, "width", vel.videoWidth);
+      if (!t.written.has("height") && (setByState(h, "height") || ruleComputing(h, "height") < 0)) writeNatural(h, "height", vel.videoHeight);
       if (shown(h)) RD.setImage?.(h, el as never);
     }
     write(h, "loaded", true);
@@ -127,7 +128,7 @@ function load(h: Handle): void {
   el.onwaiting = () => { if (mine()) { write(h, "buffering", true); after(); } };
   el.onplaying = () => { if (mine()) { write(h, "buffering", false); after(); } };
   el.ontimeupdate = () => { if (mine()) { report(h, "position", el.currentTime); after(); } };
-  el.src = resolveAsset(src, objectOf(rootOf(h)));
+  el.src = resolvePath(src, objectOf(rootOf(h)));
 }
 
 /** `playing` written by the program: the element plays or pauses (an in-memory Audio: a voice). */

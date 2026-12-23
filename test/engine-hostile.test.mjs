@@ -347,4 +347,53 @@ App [ width = 400, height = 600,
   assert.equal(app.two.rowOfItem({ id: 3 }), -1);
 });
 
+// ── a view leaving through `exists` (2026-12-19) ──
+
+await test("a view leaving through `exists` whose formula throws on the values it leaves for reports nothing, and is rebuilt on settled values", async () => {
+  // A State applies at the settle's close, on settled values: the leaving view's rules may run once
+  // more first, and an error from that run is not the rule's last (it is gone) and is not reported.
+  // Arriving, it is built after every formula has run: its first runs and its onInit read them.
+  globalThis.__seen = [];
+  const app = await boot(`
+script { function note(v: any): any { (globalThis as any).__seen.push(String(v)); return v } }
+App [ width = 200, height = 100, which: string = "a",
+    rec: any = { app.which == "" ? null : ({ title: "T-" + app.which }) },
+    upper: string = { app.rec == null ? "(NONE)" : app.rec.title.toUpperCase() },
+    View [ exists = { app.which != "" }, draft: string = "", onInit() { this.draft = note(app.upper) },
+        Text [ text = { app.rec.title } ] ] ]`);
+  assert.deepEqual(globalThis.__seen, ["T-A"]);
+  const off = quietly(() => { app.which = ""; settle(); });
+  assert.equal(off.length, 0, "nothing reported as it left: " + off.join("; "));
+  globalThis.__seen = [];
+  const on = quietly(() => { app.which = "b"; settle(); });
+  assert.equal(on.length, 0, "nothing reported as it came back: " + on.join("; "));
+  assert.deepEqual(globalThis.__seen, ["T-B"], "onInit read the settled value");
+});
+
+await test("a view given a provided attribute's value keeps it when it equals what it inherits, and what is above then changes", async () => {
+  const app = await boot(`
+App [ width = 200, height = 100, big: boolean = false, fontSize = { app.big ? 17 : 13 },
+    t: Text [ fontSize = { 13 }, text = "x" ],
+    u: Text [ text = "y", onInit() { this.fontSize = 13 } ],
+    v: Text [ text = "z" ] ]`);
+  assert.deepEqual([app.t.fontSize, app.u.fontSize, app.v.fontSize], [13, 13, 13]);
+  app.big = true; settle();
+  assert.deepEqual([app.t.fontSize, app.u.fontSize, app.v.fontSize], [13, 13, 17], "a rule's 13 and a handler's 13 stay; the view given nothing follows");
+});
+
+await test("a State lifted from a provided attribute the view never set gives it back: the view follows what is above again", async () => {
+  const app = await boot(`
+App [ width = 200, height = 100, big: boolean = false, fontSize = { app.big ? 17 : 13 },
+    same: Text [ text = "a", on: boolean = false, State [ applied = { parent.on }, fontSize = 13 ] ],
+    other: Text [ text = "b", on: boolean = false, State [ applied = { parent.on }, fontSize = 20 ] ],
+    own: Text [ text = "c", fontSize = 15, on: boolean = false, State [ applied = { parent.on }, fontSize = 20 ] ] ]`);
+  for (const t of [app.same, app.other, app.own]) t.on = true;
+  settle();
+  assert.deepEqual([app.same.fontSize, app.other.fontSize, app.own.fontSize], [13, 20, 20]);
+  for (const t of [app.same, app.other, app.own]) t.on = false;
+  settle();
+  app.big = true; settle();
+  assert.deepEqual([app.same.fontSize, app.other.fontSize, app.own.fontSize], [17, 17, 15], "the two that set nothing follow the App; the one that set 15 has its 15 back");
+});
+
 summarize("engine-hostile");

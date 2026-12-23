@@ -1178,7 +1178,13 @@ static int pull_owner(dk_kernel *k, uint32_t rule, int32_t o, int depth) {
   if (e != DK_OK) return e;
   if (!(k->rules[o].state & ST_QUEUED)) return DK_OK;
   q_unlink(k, (uint32_t)o);
-  return run_queued(k, (uint32_t)o);
+  /* (run, and not counted against the settle's limit: a pull runs a writer once — its visits — so it
+     cannot loop, and the count would add up over every request made between two settles. A handler
+     that built 150 views and read a total after each had its 101st refused as a cycle, the writer
+     left unqueued and unrun.) */
+  k->rules[o].state &= (uint8_t)~ST_QUEUED;
+  if (k->rules[o].state & ST_SUSPENDED) return DK_OK;
+  return run(k, (uint32_t)o);
 }
 static int pull(dk_kernel *k, uint32_t rule, int depth) {
   if (depth > 64) return DK_OK;
@@ -1195,13 +1201,14 @@ static int pull(dk_kernel *k, uint32_t rule, int depth) {
     if ((k->rules[rule].state & ST_DEAD) || k->rules[rule].ranat != ran) return DK_OK;
   }
   uint32_t n = k->rules[rule].dyn_head;
-  for (int again = 0; n != NONE;) {
+  while (n != NONE) {
     uint32_t gen = k->cell_gen, rl = k->rules[rule].relinks;
     int e = pull_owner(k, rule, writer_of(k, k->nodes[n].cell), depth);
     if (e != DK_OK) return e;
     /* (dead, or run meanwhile — a settle some body began ran it, and its reads are new: the walk ends) */
     if ((k->rules[rule].state & ST_DEAD) || k->rules[rule].ranat != ran) return DK_OK;
-    if (k->cell_gen != gen || k->rules[rule].relinks != rl) { if (++again > 64) return DK_OK; n = k->rules[rule].dyn_head; continue; }
+    /* (begun again only after a writer ran — each runs once a pull — so the walk ends) */
+    if (k->cell_gen != gen || k->rules[rule].relinks != rl) { n = k->rules[rule].dyn_head; continue; }
     n = k->nodes[n].next_rule;
   }
   return DK_OK;
@@ -1232,6 +1239,10 @@ int kernel_run(dk_kernel *k, uint32_t rule) {
      in the ring taken first — it is current) */
   drain(k);
   if (k->rules[rule].ranat != ran && !(k->rules[rule].state & ST_QUEUED)) return DK_OK;
+  /* (out of the queue, as a writer the pull runs is: run now, it is current until it is woken again.
+     Not one run from inside its own run: the outer run lands its older value last, so the rule is
+     still to run again) */
+  if (!held && (k->rules[rule].state & ST_QUEUED)) { q_unlink(k, rule); k->rules[rule].state &= (uint8_t)~ST_QUEUED; }
   return run(k, rule);
 }
 
@@ -1758,9 +1769,12 @@ int kernel_extent_rewire(dk_kernel *k, uint32_t rule, const uint32_t *words, uin
  * write (an author owns it) — it still takes its place in the run. The rule's
  * `elem` holds the mode (kernel_layout_add). */
 #define LAYOUT_AXIS(r)   ((r)->elem & 1u)
-#define LAYOUT_ALIGN(r)  ((r)->elem >> 1)
-/* where the child words start: after the two room cells when aligned */
-#define LAYOUT_KIDS(r)   (LAYOUT_ALIGN(r) != DK_ALIGN_NONE ? 4u : 2u)
+#define LAYOUT_ALIGN(r)  (((r)->elem >> 1) & 3u)
+#define LAYOUT_REV(r)    (((r)->elem & DK_LAYOUT_REVERSIBLE) != 0)
+/* where the reversal's three words start: after the two cross room cells when aligned */
+#define LAYOUT_REVAT(r)  (LAYOUT_ALIGN(r) != DK_ALIGN_NONE ? 4u : 2u)
+/* where the child words start: after the reversal's words when reversible */
+#define LAYOUT_KIDS(r)   (LAYOUT_REVAT(r) + (LAYOUT_REV(r) ? 3u : 0u))
 static int layout_link(dk_kernel *k, uint32_t rule) {
   Rule *r = &k->rules[rule];
   const uint32_t *w = &k->code[r->code0];
@@ -1818,6 +1832,9 @@ static double layout_run(dk_kernel *k, Rule *r) {
     for (uint32_t i = first; i < n; i++) {
       uint32_t base = w[i] & ~DK_LAYOUT_NOWRITE;
       if (!block_ok(k, base) || VB(base, visible) == 0) continue;
+      /* (measured from these children, the view leaves out one sized from it, and so does the line:
+         counted, the line would grow the view, and the view the line) */
+      if (w[2] == NONE && percent_owned(k, base + (axis == 0 ? k->vl.height : k->vl.width))) continue;
       Footprint f = footprint_of(k, base);
       double ext = axis == 0 ? f.extY : f.extX;
       if (ext > line) line = ext;
@@ -1826,6 +1843,25 @@ static double layout_run(dk_kernel *k, Rule *r) {
       double room = cell_or(k, w[2], 0) - cell_or(k, w[3], 0);
       if (room > line) line = room;
     }
+  }
+  /* reversed: the run from its far end, each place mirrored within the view's own flow room, or
+   * (a view sized by these children) within the run's length — known only after a first walk */
+  int rev = 0; double extent = 0;
+  if (LAYOUT_REV(r)) {
+    uint32_t at = LAYOUT_REVAT(r);
+    rev = cell_or(k, w[at], 0) != 0;
+    if (rev && w[at + 1] != NONE) extent = cell_or(k, w[at + 1], 0) - cell_or(k, w[at + 2], 0);
+    else if (rev) {
+      double run = 0; int any = 0;
+      for (uint32_t i = first; i < n; i++) {
+        uint32_t base = w[i] & ~DK_LAYOUT_NOWRITE;
+        if (!block_ok(k, base) || VB(base, visible) == 0) continue;
+        Footprint f = footprint_of(k, base);
+        run += (axis == 0 ? f.extX : f.extY) + spacing; any = 1;
+      }
+      extent = any ? run - spacing : 0;
+    }
+    if (extent < 0) extent = 0;
   }
   double pos = 0;
   for (uint32_t i = first; i < n; i++) {
@@ -1838,10 +1874,12 @@ static double layout_run(dk_kernel *k, Rule *r) {
     Footprint f = footprint_of(k, base);
     double lead = axis == 0 ? f.leadX : f.leadY, ext = axis == 0 ? f.extX : f.extY;
     if (!(word & DK_LAYOUT_NOWRITE)) {
-      set_value(k, base + (axis == 0 ? k->vl.x : k->vl.y), pos - lead);
+      set_value(k, base + (axis == 0 ? k->vl.x : k->vl.y), rev ? extent - pos - ext - lead : pos - lead);
       if (align != DK_ALIGN_NONE) {
         double cext = axis == 0 ? f.extY : f.extX, clead = axis == 0 ? f.leadY : f.leadX;
-        double off = align == DK_ALIGN_CENTER ? (line - cext) / 2 : align == DK_ALIGN_END ? line - cext : 0;
+        /* (one sized from the view, left out of the line, may be longer than it: it starts where the line does) */
+        double band = cext > line && VB(base, visible) != 0 ? cext : line;
+        double off = align == DK_ALIGN_CENTER ? (band - cext) / 2 : align == DK_ALIGN_END ? band - cext : 0;
         set_value(k, base + (axis == 0 ? k->vl.y : k->vl.x), off - clead);
       }
     }
@@ -1850,8 +1888,9 @@ static double layout_run(dk_kernel *k, Rule *r) {
   return 0;
 }
 int32_t kernel_layout_add(dk_kernel *k, uint32_t mode, const uint32_t *words, uint32_t n) {
-  uint32_t align = mode >> 1;
-  if (!k->vl_set || align > DK_ALIGN_END || n < (align != DK_ALIGN_NONE ? 4u : 2u)) return DK_ERR_BAD;
+  uint32_t align = (mode >> 1) & 3u;
+  if (!k->vl_set || mode > (1u | (3u << 1) | DK_LAYOUT_REVERSIBLE)
+      || n < (align != DK_ALIGN_NONE ? 4u : 2u) + ((mode & DK_LAYOUT_REVERSIBLE) ? 3u : 0u)) return DK_ERR_BAD;
   int32_t id = kernel_add_rule(k, -1, DK_LAYOUT, 0, (const uint32_t *)0, 0, (const uint32_t *)0, 0, 0);
   if (id < 0) return id;
   k->rules[id].elem = mode; k->rules[id].code0 = 0; k->rules[id].ncode = 0;

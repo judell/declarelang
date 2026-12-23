@@ -133,6 +133,7 @@ const SUITE = [
   "test/draw-redraw.test.mjs",
   "test/audio-in-memory.test.mjs",
   "test/island.test.mjs",
+  "test/paths.test.mjs",           // how a program names files: `./` and ResourcePath, a tenant's own folder, islandPath (--gpu, --mac for those hosts)
   "test/keyboard-focus.test.mjs",
   "test/keyboard-classroot.test.mjs",   // a body naming Keyboard still gets parent and classroot
   "test/fetch-family.test.mjs",
@@ -167,9 +168,12 @@ const SUITE = [
   "test/simplelayout-parity.test.mjs",   // SimpleLayout's kernel stack held to its own place()
   "test/mac-geom-binary.test.mjs",
   "test/precompiled.test.mjs",
+  "test/built-suites.test.mjs",     // the interaction and layout suites again, on what a build carries
   "test/runtime-parity.test.mjs",
   "test/eval-references.test.mjs",
   "test/api-signatures.test.mjs",   // the compiler's hand-written method signatures take the runtime's parameters
+  "test/size-setters.test.mjs",     // a size or place a State, a script or a branch sets lays out as if written
+  "test/renderer-boxes.test.mjs",   // an element's box is what its view was last given
   "test/size-branch.test.mjs",      // a size reading its parent's in one branch is marked by the branch taken
   "test/member-by-name.test.mjs",   // a child reached by a name: written names checked, run-time names against every child
   "test/silent-failures.test.mjs",  // what went wrong without a word, now working or said

@@ -16,10 +16,11 @@ export type RuleSpec = {
     yielding: boolean;
     pos: Pos;
     fromParent?: true;
-    byBranch?: true;
+    branches?: true;
     src?: string;
     deps?: readonly string[];
     readsContents?: true;
+    contentSize?: true;
 }
 /** `name = :field` — a field of the record this instance shows, converted to the slot's type */
  | {
@@ -55,7 +56,9 @@ export type RuleSpec = {
     pos: Pos;
     src?: string;
     deps?: readonly string[];
+    branches?: true;
     readsContents?: true;
+    contentSize?: true;
 };
 /** A value this instance provides to everything below it (`textColor = white`). */
 export interface ProvisionSpec {
@@ -101,23 +104,9 @@ export type OverrideSpec = {
     attr: string;
     kind: "value";
     value: unknown;
-} | {
-    attr: string;
-    kind: "body";
-    fn: Body;
-    outer: boolean;
-    pos: Pos;
-} | {
-    attr: string;
-    kind: "percent";
-    percent: number;
-    pos: Pos;
-} | {
-    attr: string;
-    kind: "align";
-    align: string;
-    pos: Pos;
-};
+} | Extract<RuleSpec, {
+    kind: "body" | "percent" | "align";
+}>;
 /** A replicated child: where its records are, how one is told from another, whether only the
  *  rows near the screen are built. */
 export interface RowsSpec {
@@ -170,7 +159,7 @@ export interface Template {
     /** Its `keyBindings` tables, one per source that wrote one: the use site's first, then each class
      *  body's from the leaf down; `outer`: written at the use site (its classroot the scope's). */
     keyLayers: {
-        attr: import("../parser.js").Attr;
+        fn: Body;
         outer: boolean;
     }[] | null;
     ext: {

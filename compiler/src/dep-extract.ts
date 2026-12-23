@@ -970,10 +970,20 @@ function noteEffects(sf: ts.Node, locals: Set<string>, errors: DepError[]): void
     ts.forEachChild(n, scanAlias);
   };
   scanAlias(sf);
+  /** What to do about an assignment into a LOCAL's object: the local was given something a formula
+   *  may not change — a call's result, which may be an object something else holds. If it is the
+   *  formula's own to fill, a copy says so. */
+  const localFix = (left: ts.Expression): string | undefined => {
+    let e = strip(left);
+    if (!ts.isPropertyAccessExpression(e) && !ts.isElementAccessExpression(e)) return undefined;
+    while (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) e = strip(e.expression);
+    if (!ts.isIdentifier(e) || !locals.has(e.text) || aliases.has(e.text)) return undefined;
+    return `do it in a handler; or, if '${e.text}' is this formula's own object to fill, copy what it was given first: const ${e.text} = { ...value } (what a call returns may be an object something else holds)`;
+  };
   const visit = (n: ts.Node): void => {
     if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       // (a destructuring into locals — `[a, b] = [b, a]` — assigns nothing of the program's)
-      if (!ts.isArrayLiteralExpression(n.left) && !ts.isObjectLiteralExpression(n.left) && !ownTarget(n.left)) say(`assigns ${target(n.left)}`, n.getStart());
+      if (!ts.isArrayLiteralExpression(n.left) && !ts.isObjectLiteralExpression(n.left) && !ownTarget(n.left)) say(`assigns ${target(n.left)}`, n.getStart(), localFix(n.left));
     } else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) {
       if (!ownTarget(n.operand)) say(`assigns ${target(n.operand)}`, n.getStart());
     } else if (ts.isDeleteExpression(n)) {
@@ -2048,7 +2058,20 @@ function refuseDeclLoops(
 //                 object, never a stand-in lent while it runs (engine/objects.ts runBody)
 //   KEEPS_ROOT    `classroot` handed on
 //   PARENT, ROOT  it names `parent` / `classroot` at all
-export const BODY_USES = { IDENTITY: 1, UNREPEATABLE: 2, KEEPS_THIS: 4, KEEPS_ROOT: 8, PARENT: 16, ROOT: 32 } as const;
+// and what layout asks of a size's formula before it runs (engine/lower.ts, engine/layout.ts):
+//   PARENT_WIDTH, PARENT_HEIGHT  it reads its parent's size on that axis: the parent's size from its
+//                 children leaves such a child out, or the two would chase each other
+//   BRANCHES      it chooses between branches (`?:`, `&&`, `||`, `if`, `switch`): what it reads can
+//                 differ from run to run
+//   CONTENT_SIZE  it reads a content's size (`contentWidth`, `contentHeight`)
+//   OWN_CONTENTS  it reads a child or member its own view holds (compile.ts markContents)
+// and, of any body:
+//   KEYBOARD      it names Keyboard: it runs as the keyboard's caller (runtime expr.ts askingKeys)
+export const BODY_USES = { IDENTITY: 1, UNREPEATABLE: 2, KEEPS_THIS: 4, KEEPS_ROOT: 8, PARENT: 16, ROOT: 32,
+  PARENT_WIDTH: 64, PARENT_HEIGHT: 128, BRANCHES: 256, CONTENT_SIZE: 512, OWN_CONTENTS: 1024, KEYBOARD: 2048 } as const;
+/** A read path that is the parent's size, by axis. */
+const PARENT_SIZE = { width: BODY_USES.PARENT_WIDTH, contentWidth: BODY_USES.PARENT_WIDTH, height: BODY_USES.PARENT_HEIGHT, contentHeight: BODY_USES.PARENT_HEIGHT } as const;
+const parentSizeBit = (name: string): number => Object.hasOwn(PARENT_SIZE, name) ? PARENT_SIZE[name as keyof typeof PARENT_SIZE] : 0;
 export function bodyUses(src: string, expression = true): number | null {
   const sf = parseBody(src, expression);
   return sf === null ? null : bodyUsesOf(sf);
@@ -2062,8 +2085,19 @@ function bodyUsesOf(sf: ts.Node): number {
     const p = x.parent;
     return p !== undefined && (ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === x;
   };
+  /** `parent` or `this.parent`, through parentheses and casts */
+  const isParent = (e: ts.Expression): boolean => {
+    let x = e;
+    while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isNonNullExpression(x) || ts.isTypeAssertionExpression(x)) x = x.expression;
+    return ts.isIdentifier(x) ? x.text === "parent" : ts.isPropertyAccessExpression(x) && x.name.text === "parent" && x.expression.kind === ts.SyntaxKind.ThisKeyword;
+  };
   const visit = (n: ts.Node): void => {
     if (ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n)) closure = true;
+    if (ts.isPropertyAccessExpression(n) && isParent(n.expression)) bits |= parentSizeBit(n.name.text);
+    if (ts.isIdentifier(n) && (n.text === "contentWidth" || n.text === "contentHeight")) bits |= BODY_USES.CONTENT_SIZE;
+    if (ts.isIdentifier(n) && n.text === "Keyboard" && !isNamePosition(n)) bits |= BODY_USES.KEYBOARD;
+    if (ts.isConditionalExpression(n) || ts.isIfStatement(n) || ts.isSwitchStatement(n)
+      || (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken))) bits |= BODY_USES.BRANCHES;
     if (n.kind === ts.SyntaxKind.ThisKeyword) {
       thisSeen = true;
       if (!readThrough(n)) bits |= BODY_USES.IDENTITY | BODY_USES.KEEPS_THIS;
@@ -2092,7 +2126,7 @@ const CROSSING = BODY_USES.IDENTITY | BODY_USES.UNREPEATABLE;
 export function annotateProgram(program: Program, oracle: TypeOracle | null = null): { errors: { message: string; offset: number; where: string }[] } {
   const out = extractProgram(program, oracle);
   const errors: { message: string; offset: number; where: string }[] = [];
-  (program as { bodyFacts?: boolean }).bodyFacts = true;
+  program.bodyFacts = true;
   // (each method's own facts too — what the runtime lends a method's body while it runs reads them)
   const methodFacts = (el: Element): void => {
     for (const m of el.methods ?? []) { const u = bodyUses(m.body, false); if (u !== null && u !== 0) (m as { uses?: number }).uses = u; }
@@ -2108,7 +2142,13 @@ export function annotateProgram(program: Program, oracle: TypeOracle | null = nu
     // (what it uses, decided from its syntax: runtime/src/deps.ts)
     // (only where it uses something: the program says once that its bodies carry these, and a body
     // with none carries nothing — runtime lower.ts reads its absence as none)
-    if (c.node) { const u = (bodyUses((c.node as { src: string }).src) ?? 0) | (c.crossed ?? 0); if (u !== 0) (c.node as { uses?: number }).uses = u; }
+    if (c.node) {
+      const node = c.node as { src: string; deps?: readonly string[]; uses?: number };
+      let u = (bodyUses(node.src) ?? 0) | (c.crossed ?? 0) | (node.uses ?? 0);
+      // (the parent's size read through a method it calls: its read-paths say so)
+      for (const d of node.deps ?? []) { const m = /^(?:this\.)?parent\.(\w+)$/.exec(d); if (m !== null) u |= parentSizeBit(m[1]); }
+      if (u !== 0) node.uses = u;
+    }
     // Position the residue at the CONSTRAINT (`c.offset` is program-global — the
     // `{`), not the body-local sub-expression offset `e.offset` carries.
     for (const e of c.errors) errors.push({ message: e.message, offset: c.offset, where: `${c.name ?? c.tag}.${c.attr}` });

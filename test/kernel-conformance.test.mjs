@@ -468,6 +468,28 @@ await bothAgree("a writer that re-links the rule a pull is holding: the walk fol
   r("after", log.join(" "));
 });
 
+await bothAgree("150 host-asked runs between two settles each pull the writer: none is refused as a cycle", (K, h, r) => {
+  // W writes a; before each of 150 runs of a new reader of a, W is woken again. A pull runs a writer
+  // once, so it is not counted against the settle's limit of 100 runs.
+  const s = K.addCell(0, false), a = K.addCell(0, false);
+  const W = K.addRule(a, KIND.BODY, 0, [s], 0);
+  h.bodies.set(W, () => K.table[s] * 10);
+  K.run(W); K.settle();
+  const outs = [], codes = [];
+  for (let i = 1; i <= 150; i++) {
+    K.write(s, i);
+    const t = K.addCell(0, false), X = K.addRule(t, KIND.BODY, 0, [a], 0);
+    h.bodies.set(X, () => K.table[a] + 1);
+    codes.push(K.run(X)); outs.push(K.table[t]);
+  }
+  r("codes", [...new Set(codes)].join(","));
+  r("last", outs[149]);
+  assert.deepEqual([...new Set(codes)], [0], "every run answered");
+  assert.equal(outs[149], 1501, "the 150th reader read the writer's newest value");
+  r("settle", K.settle() >= 0);
+  r("a", K.table[a]);
+});
+
 await bothAgree("heights that outgrow the queue are renumbered: order holds through a long churn", (K, h, r) => {
   // a window of 8 rules in a line; each step (2,600 of them) makes a rule on the end and disposes the one at the
   // start, so heights climb by one a step though the rules never number more than 9 — past the room
@@ -799,5 +821,34 @@ await bothAgree("what is live in each table: counted alike through allocation, f
   r("unit bytes", K.unitBytes.join(","));
   void short; void long; void c1;
 }, { extra_elems: 16, extra_cells: 256, extra_rules: 64, dyn_edges: 64, ring: 64, track_ring: 256, code_words: 256, consts: 16 });
+
+// A queued rule the host runs now (a handler reading a computed dataset after its writes) is current:
+// left in the queue, it ran again at every later read, and once more at the settle.
+await bothAgree("a queued rule run on request leaves the queue, and is queued again by the next write it reads", (K, h, r) => {
+  const c = K.addCell(0, false); let runs = 0;
+  const rule = K.addRule(-1, KIND.DYNAMIC, 0, [], 0);
+  h.bodies.set(rule, () => { runs++; K.trackRing[K.trackCount[0]++] = c; return 0; });
+  K.run(rule); K.write(c, 1); K.flush();
+  r("woken", K.stateOf(rule) & 1);
+  K.run(rule); r("after running", K.stateOf(rule) & 1);
+  K.settle(); r("runs after a settle", runs); assert.equal(runs, 2);
+  K.write(c, 2); K.settle(); r("woken again", runs); assert.equal(runs, 3);
+}, { extra_elems: 16, extra_cells: 64, extra_rules: 16, dyn_edges: 32, ring: 64, track_ring: 64, code_words: 64, consts: 16 });
+
+// A rule woken and run again from inside its own run: the outer run lands its older value over the
+// newer one, so the rule must still be queued for the settle to put right.
+for (const from of ["settle", "host run"]) await bothAgree(`a rule run again inside its own run ends on what its input holds (${from})`, (K, h, r) => {
+  const c = K.addCell(0, false), t = K.addCell(0, false); let armed = false, inner = false;
+  K.write(c, 1);
+  const rule = K.addRule(t, KIND.DYNAMIC, 0, [], 0);
+  h.bodies.set(rule, () => {
+    K.trackRing[K.trackCount[0]++] = c; const v = K.table[c];
+    if (armed && !inner) { inner = true; K.write(c, v + 1); K.flush(); K.run(rule); inner = false; armed = false; }
+    return v;
+  });
+  K.run(rule);
+  armed = true; K.write(c, 10); if (from === "host run") K.run(rule);
+  K.settle(); r("holds", K.table[t]); assert.equal(K.table[t], 11);
+}, { extra_elems: 16, extra_cells: 64, extra_rules: 16, dyn_edges: 64, ring: 64, track_ring: 64, code_words: 64, consts: 16 });
 
 summarize("kernel-conformance");
